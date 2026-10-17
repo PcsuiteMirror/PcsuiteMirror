@@ -28,6 +28,19 @@ enum USBLink: String {
     case noAdb = "no-adb"
 }
 
+/// The clipboard's own link: the phone connected back to our 8904 relay, which
+/// every clipboard frame rides (see `wait_clipboard_link` in the bridge). A
+/// session can be otherwise healthy with this down — then nothing syncs either way.
+enum ClipLink: String {
+    /// Clipboard sync isn't enabled on this session.
+    case off
+    /// Handshake running; the phone hasn't connected yet.
+    case pending
+    case up
+    /// The phone didn't connect in time, or its connection ended.
+    case down
+}
+
 /// Which background features to arm on connect.
 struct ConnectFeatures {
     var clipboard: Bool
@@ -105,6 +118,9 @@ final class SessionController {
     /// disconnected there — not worth dialling back), false when the link dropped.
     /// Not fired for user-initiated `disconnect()`.
     var onConnectionLost: ((_ device: DeviceRef, _ phoneEnded: Bool) -> Void)?
+    /// The clipboard's 8904 link changed (see `ClipLink`). Delivered on the main
+    /// queue while connected, starting with its state at connect.
+    var onClipboardLink: ((ClipLink) -> Void)?
 
     private let queue = DispatchQueue(label: "com.pcsuite.session")
     private let inputQueue = DispatchQueue(label: "com.pcsuite.input")
@@ -127,6 +143,7 @@ final class SessionController {
     private var cursorDone: DispatchSemaphore?
     private var audioDone: DispatchSemaphore?
     private var watchDone: DispatchSemaphore?
+    private var clipLinkDone: DispatchSemaphore?
 
     // Phone-audio playback, live while mirroring. `audioMuted` is remembered here so
     // a mute set before/between streams still applies to the next player.
@@ -268,6 +285,7 @@ final class SessionController {
         connGen += 1
         currentDevice = device
         startDisconnectWatcher(s, gen: connGen)
+        startClipLinkWatcher(s, gen: connGen)
         emitState(.connected(device))
         emitMirroring(false, nil)
         fetchDeviceInfo(s)          // storage/model panel data (off-queue)
@@ -387,6 +405,11 @@ final class SessionController {
             s.stop_watch()
             done.wait()                 // block until the disconnect watcher exits
             watchDone = nil
+        }
+        if let s = session, let done = clipLinkDone {
+            s.stop_watch()              // the same stop flag as the disconnect watcher
+            done.wait()                 // block until the clipboard-link watcher exits
+            clipLinkDone = nil
         }
         setSession(nil)                 // last ref → Rust Session drops → cleanup
     }
@@ -932,6 +955,31 @@ final class SessionController {
             }
         }
         t.name = "disconnect-watch"
+        t.start()
+    }
+
+    /// Park a thread on the clipboard's 8904 link state for this connection and
+    /// report each change. Stopped by the same `stop_watch()` as the disconnect
+    /// watcher. A change queued behind a teardown (the graceful `close` ends the
+    /// phone's 8904 connection first) finds the session gone and is dropped.
+    private func startClipLinkWatcher(_ s: PcSession, gen: Int) {
+        let done = DispatchSemaphore(value: 0)
+        clipLinkDone = done
+        let t = Thread { [weak self] in
+            var last = ""
+            while true {
+                let now = s.wait_clipboard_link(last).toString()
+                if now.isEmpty { break }        // stop_watch() → teardown
+                last = now
+                guard let link = ClipLink(rawValue: now) else { continue }
+                self?.queue.async {
+                    guard let self, self.connGen == gen, self.session != nil else { return }
+                    self.emit { self.onClipboardLink?(link) }
+                }
+            }
+            done.signal()
+        }
+        t.name = "clip-link-watch"
         t.start()
     }
 

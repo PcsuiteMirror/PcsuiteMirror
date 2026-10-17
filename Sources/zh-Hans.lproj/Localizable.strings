@@ -6,6 +6,7 @@
 "Connection failed" = "连接失败";
 "Last error" = "上次错误";
 "click to copy details" = "点击复制详情";
+"Clipboard not syncing — reconnect to restore" = "剪贴板未连通 — 断开重连可恢复";
 
 /* transport labels */
 "via USB" = "USB";

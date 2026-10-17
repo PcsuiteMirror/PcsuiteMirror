@@ -26,6 +26,11 @@ struct MenuContent: View {
         if let note = model.fileTransferNote {
             Text(note)           // transient file-transfer status
         }
+        // Connected, but the phone never connected back to the clipboard relay:
+        // nothing syncs, and nothing else would say so.
+        if model.isConnected && model.clipboardLink == .down {
+            Text(L("Clipboard not syncing — reconnect to restore"))
+        }
 
         Divider()
         connectionItems

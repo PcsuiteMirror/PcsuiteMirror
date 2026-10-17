@@ -61,6 +61,9 @@ final class AppModel: ObservableObject {
     /// Light file-transfer status line ("Sending…" / "Sent…" / "Received…"),
     /// shown in the menu for a few seconds; nil when idle.
     @Published private(set) var fileTransferNote: String?
+    /// The live session's clipboard link (`.off` when disconnected). `.down` is
+    /// the case worth a menu line: connected, yet nothing syncs.
+    @Published private(set) var clipboardLink: ClipLink = .off
 
     // Persisted preferences (default ON).
     // Turning it off must also stop a sequence that is already running — including
@@ -1698,6 +1701,7 @@ final class AppModel: ObservableObject {
                 self.deviceInfo = nil
                 self.activeDeviceId = nil
                 self.fileTransferNote = nil
+                self.clipboardLink = .off
                 if let p = self.pendingSend {
                     self.abandonPendingSend(String(format: L("Couldn't connect to %@ — files not sent."), p.name))
                 }
@@ -1714,6 +1718,7 @@ final class AppModel: ObservableObject {
         controller.onConnectionLost = { [weak self] device, phoneEnded in
             self?.handleConnectionLost(device, phoneEnded: phoneEnded)
         }
+        controller.onClipboardLink = { [weak self] link in self?.clipboardLink = link }
         controller.onMirroring = { [weak self] on, layer in
             guard let self else { return }
             self.mirroring = on
