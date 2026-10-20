@@ -381,6 +381,24 @@ final class SessionController {
         }
     }
 
+    /// `disconnect()` for the app's way out: the same teardown (its first step
+    /// sends the phone `close`), but waited for, since the process ends right
+    /// after. Gives up after `timeout` — the queue can be stuck in a connect, and
+    /// quitting must not hang on it.
+    func disconnectForQuit(timeout: TimeInterval) {
+        guard snapshotSession() != nil else { return }
+        cancel()
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            teardownLocked()
+            log("disconnected (quitting)")
+            done.signal()
+        }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            log("quitting: disconnect still running after \(timeout)s — leaving without it")
+        }
+    }
+
     /// Stop mirroring and verify, then release the session. Runs on `queue`.
     private func teardownLocked() {
         // Tell the phone the clipboard is going offline *before* dropping the session.
@@ -561,9 +579,10 @@ final class SessionController {
                         let tok = sc.next_privacy_event().toString()
                         if tok.isEmpty { break }     // stopped or stream ended
                         if tok == "screenLocked" {
-                            // Keyguard lock (DEVICE_INFO:is_lock) — its own state, NOT a
-                            // privacy token. Cleared by the first real frame (the unlock
-                            // signal), not by the phone's NOTIFY_PASS:clear.
+                            // Keyguard lock (DEVICE_INFO:is_lock, or Android 17's
+                            // PHONE_TO_PC_IS_LOOK) — its own state, NOT a privacy token.
+                            // Cleared by the first real frame (the unlock signal), not by
+                            // the phone's NOTIFY_PASS:clear.
                             self?.queue.async { self?.lockActive = true }
                             self?.emit { self?.onLock?(true) }
                         } else {

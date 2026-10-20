@@ -296,6 +296,16 @@ final class AppModel: ObservableObject {
             forName: .vivoAccountDidChange, object: nil, queue: .main
         ) { [weak self] _ in self?.syncCloudPhoneWatch() }
         syncCloudPhoneWatch()
+        // Quitting (the menu, an update relaunch, logout) with a phone connected:
+        // end the session the way Disconnect does. A session the phone never hears
+        // `close` for leaves its vdfs refusing the clipboard relay on later
+        // sessions, until vdfs restarts.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.cancelReconnect()
+            self?.controller.disconnectForQuit(timeout: 2)
+        }
         if autoReconnect, let dev = lastDevice {
             // Same sequence as a mid-session drop rather than a single shot: at
             // login the phone may not be plugged in yet and Wi-Fi may not be up,
