@@ -52,10 +52,16 @@ neither set, the core uses placeholder values that will not pair.
 Streamable HTTP on `http://127.0.0.1:8775/mcp`, loopback only, with a bearer
 token kept in the keychain; the tab shows a ready-to-paste `claude mcp add` line.
 
-- **Screen** — `screenshot`, `tap`, `long_press`, `swipe`, `press_key`,
-  `type_text`. All positions are pixels in the screenshot (long edge 1280).
-  With no mirror window open, these open a background stream (the phone shows
-  it is being cast) that stops 60 s after the last screen tool.
+- **Screen** — `read_screen` (on-device Vision OCR: the screen's text row by
+  row with tap positions, well under half a screenshot's tokens), `tap_text`
+  (find text and tap it, waiting for it to appear), `screenshot` (for icons and
+  pictures), `tap`, `long_press`, `swipe`, `press_key`, `type_text`. Action
+  tools return the screen's text once it settles (`read_after`), so acting and
+  looking take one call. All positions are pixels in the screenshot (long edge
+  1280). With no mirror window open, these open a background stream (the phone
+  shows it is being cast) that stops 60 s after the last screen tool. The OCR
+  model takes ~16 s to load the first time a new build runs it; ~0.2 s per read
+  after that.
 - **Files** — `list_files`, `download_files`, `upload_files`, `create_folder`;
   `rename_file` / `delete_files` only while the user allows file changes (off by
   default).

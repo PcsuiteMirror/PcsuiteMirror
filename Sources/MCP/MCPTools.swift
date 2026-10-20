@@ -19,9 +19,12 @@ enum MCPTools {
     static let instructions = """
     PcsuiteMirror connects this Mac to the user's vivo / iQOO Android phone over USB or Wi-Fi. \
     Call get_state first: it says whether the phone is connected (connect can start it), how, and which tools apply. \
-    Screen: screenshot returns the phone's current screen. Every x/y in the screen tools is a pixel position in that \
-    screenshot image (its size comes with it); tap, long_press and swipe take positions read off it, and the phone maps \
-    them onto its own display. After an action, take a new screenshot to see what happened instead of assuming. \
+    Screen: look with read_screen first — the screen's text, row by row, with tap positions; it is faster and much \
+    cheaper than an image. Use screenshot only for what text can't show (icon-only buttons, pictures, which tab or \
+    switch is on). Both use the same coordinates: pixel positions in the screenshot image, which tap, long_press and \
+    swipe take; the phone maps them onto its own display. tap_text taps a piece of text in one step and waits for it \
+    to appear. tap, tap_text, swipe, long_press, press_key and type_text return the screen's text once it settles after \
+    the action, so there is usually no need to read the screen again; pass read_after false when chaining quick actions. \
     To scroll down a list, swipe upward (from a larger y to a smaller y). press_key covers back, home, recents and other \
     keys; type_text types into the focused text field, so tap the field first. \
     With no mirror window open, the screen tools start a background screen stream (the phone shows it is being cast); \

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreVideo
 
 /// The coordinate space every MCP screen tool speaks: the phone's picture scaled
 /// so its long edge is at most `maxEdge` px. Screenshots are rendered at exactly
@@ -79,6 +80,7 @@ final class MCPPhone {
     /// else streams — and wait until it takes input.
     func requireStream(timeout: TimeInterval = 10) throws {
         guard try onMain({ $0.agentUseScreen(picture: false) }) else { throw Self.notConnected }
+        ScreenText.warmUp()   // reading the screen usually comes next
         let deadline = Date().addingTimeInterval(timeout)
         while true {
             let (connected, streaming) = try onMain { ($0.isConnected, $0.mirroring) }
@@ -119,6 +121,7 @@ final class MCPPhone {
     /// The newest frame, waiting for the first one when the stream just opened.
     func frame(timeout: TimeInterval = 8) throws -> FrameGrabber.Frame {
         guard try onMain({ $0.agentUseScreen(picture: true) }) else { throw Self.notConnected }
+        ScreenText.warmUp()
         let deadline = Date().addingTimeInterval(timeout)
         while true {
             if let f = app?.agentFrameGrabber()?.latest() { return f }
@@ -134,6 +137,59 @@ final class MCPPhone {
             throw MCPToolError("The phone is showing a secure screen (password entry, fingerprint) and pauses the picture there. Ask the user to deal with it on the phone.")
         }
         throw MCPToolError("No picture from the phone within \(Int(timeout)) s; its screen may be off. Wake it with press_key key \"wakeup\", then take the screenshot again.")
+    }
+
+    /// After an action: the newest frame once the screen has stopped changing —
+    /// its fingerprint (`FrameGrabber.fingerprint`) steady for `quiet`, so the
+    /// tap's page or the swipe's scroll has landed. Frames themselves keep
+    /// coming at a steady rate either way. A video or an animation never goes
+    /// quiet; `maxWait` caps those.
+    func settledFrame(minWait: TimeInterval = 0.25, quiet: TimeInterval = 0.3,
+                      maxWait: TimeInterval = 2.5) throws -> FrameGrabber.Frame {
+        let start = Date()
+        Thread.sleep(forTimeInterval: minWait)
+        let deadline = start.addingTimeInterval(maxWait)
+        var reference = app?.agentFrameGrabber()?.latest().flatMap(FrameGrabber.fingerprint)
+        var steadySince = Date()
+        var settled = false
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.08)
+            guard let now = app?.agentFrameGrabber()?.latest().flatMap(FrameGrabber.fingerprint) else { continue }
+            if let ref = reference, FrameGrabber.difference(ref, now) < 1.0 {
+                if Date().timeIntervalSince(steadySince) >= quiet {
+                    settled = true
+                    break
+                }
+            } else {
+                reference = now
+                steadySince = Date()
+            }
+        }
+        log("[MCP] screen \(settled ? "settled" : "still changing") after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+        return try frame()
+    }
+
+    // The last OCR result, keyed by the frame it read: asking again about an
+    // unchanged screen costs nothing.
+    private let ocrLock = NSLock()
+    private var ocrCache: (pixels: CVPixelBuffer, items: [ScreenText.Item])?
+
+    /// The text on `frame`, in `space`.
+    func text(of frame: FrameGrabber.Frame, in space: ScreenSpace) throws -> [ScreenText.Item] {
+        ocrLock.lock()
+        if let c = ocrCache, c.pixels === frame.pixels { ocrLock.unlock(); return c.items }
+        ocrLock.unlock()
+        let items = try ScreenText.read(frame, in: space)
+        ocrLock.lock(); ocrCache = (frame.pixels, items); ocrLock.unlock()
+        return items
+    }
+
+    /// The current screen's text listing, plus anything the model should know
+    /// about the picture it came from.
+    func screenListing(_ frame: FrameGrabber.Frame) throws -> String {
+        let space = ScreenSpace(video: frame.size)
+        let listing = ScreenText.listing(try text(of: frame, in: space), space: space)
+        return ([listing] + (try screenNotes())).joined(separator: "\n")
     }
 
     /// Things the model should know about the picture it is about to get.

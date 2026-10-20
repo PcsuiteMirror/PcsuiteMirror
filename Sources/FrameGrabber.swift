@@ -16,8 +16,10 @@ import VideoToolbox
 /// not just the asked-for one: the stream is mostly P-frames, each only
 /// meaningful on top of the one before.
 ///
-/// The phone only sends a frame when its screen changes, so the newest frame
-/// *is* the current screen however old it is.
+/// The phone streams at a steady rate whether or not anything moves (~40–47
+/// frames/s measured on a static Settings page, 2026-10-20), so the newest frame
+/// is the current screen — and frame arrival says nothing about whether the
+/// screen is still changing; `fingerprint` does.
 final class FrameGrabber {
     /// One decoded picture plus what it takes to render it.
     struct Frame {
@@ -151,6 +153,42 @@ final class FrameGrabber {
         session = s
         lock.lock(); videoSize = crop.size; lock.unlock()
         log("frame grabber: decoding \(Int(crop.width))×\(Int(crop.height))")
+    }
+
+    // MARK: - Fingerprint
+
+    /// A coarse fingerprint of the picture: the luma at a 24×48 grid, read
+    /// straight from the decoder's buffer (microseconds; nothing is rendered).
+    /// Two frames of a screen at rest differ by well under one level on average;
+    /// a page sliding in or a list scrolling, by far more. nil for a buffer that
+    /// isn't 8-bit biplanar YCbCr — the decoder's usual output.
+    static func fingerprint(_ frame: Frame) -> [UInt8]? {
+        let pb = frame.pixels
+        let format = CVPixelBufferGetPixelFormatType(pb)
+        guard format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange else { return nil }
+        guard CVPixelBufferLockBaseAddress(pb, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(pb, 0)?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0)
+        let w = CVPixelBufferGetWidthOfPlane(pb, 0), h = CVPixelBufferGetHeightOfPlane(pb, 0)
+        let cols = 24, rows = 48
+        var out = [UInt8](repeating: 0, count: cols * rows)
+        for r in 0..<rows {
+            let y = (2 * r + 1) * h / (2 * rows)
+            for c in 0..<cols {
+                out[r * cols + c] = base[y * stride + (2 * c + 1) * w / (2 * cols)]
+            }
+        }
+        return out
+    }
+
+    /// Mean absolute difference of two fingerprints, in luma levels.
+    static func difference(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return .infinity }
+        var sum = 0
+        for i in a.indices { sum += abs(Int(a[i]) - Int(b[i])) }
+        return Double(sum) / Double(a.count)
     }
 
     // MARK: - Rendering
