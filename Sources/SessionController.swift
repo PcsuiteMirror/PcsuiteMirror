@@ -29,15 +29,15 @@ enum USBLink: String {
 }
 
 /// The clipboard's own link: the phone connected back to our 8904 relay, which
-/// every clipboard frame rides (see `wait_clipboard_link` in the bridge). A
-/// session can be otherwise healthy with this down — then nothing syncs either way.
+/// clipboard images ride (see `wait_clipboard_link` in the bridge). A session can
+/// be otherwise healthy with this down — text then syncs over the control link.
 enum ClipLink: String {
     /// Clipboard sync isn't enabled on this session.
     case off
     /// Handshake running; the phone hasn't connected yet.
     case pending
     case up
-    /// The phone didn't connect in time, or its connection ended.
+    /// The phone didn't connect in time, or its connection ended: text only.
     case down
 }
 

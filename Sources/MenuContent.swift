@@ -27,9 +27,10 @@ struct MenuContent: View {
             Text(note)           // transient file-transfer status
         }
         // Connected, but the phone never connected back to the clipboard relay:
-        // nothing syncs, and nothing else would say so.
+        // text still syncs over the control link, images don't, and nothing else
+        // would say so.
         if model.isConnected && model.clipboardLink == .down {
-            Text(L("Clipboard not syncing — reconnect to restore"))
+            Text(L("Clipboard syncs text only — images unavailable"))
         }
 
         Divider()

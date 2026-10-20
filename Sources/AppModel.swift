@@ -70,7 +70,7 @@ final class AppModel: ObservableObject {
     /// shown in the menu for a few seconds; nil when idle.
     @Published private(set) var fileTransferNote: String?
     /// The live session's clipboard link (`.off` when disconnected). `.down` is
-    /// the case worth a menu line: connected, yet nothing syncs.
+    /// the case worth a menu line: connected, yet only text syncs.
     @Published private(set) var clipboardLink: ClipLink = .off
 
     // Persisted preferences (default ON).
