@@ -301,6 +301,11 @@
 "Reset the token?" = "Reset the token?";
 "Every client set up with the current token loses access until you give it the new one." = "Every client set up with the current token loses access until you give it the new one.";
 
+/* App windows */
+"Open “%@” in a New Window" = "Open “%@” in a New Window";
+"At most %d app windows at a time" = "At most %d app windows at a time";
+"Couldn't open the app window: %@" = "Couldn't open the app window: %@";
+
 /* Whole-device backup */
 "Back Up Phone to This Mac…" = "Back Up Phone to This Mac…";
 "Back Up Phone (USB only)" = "Back Up Phone (USB only)";

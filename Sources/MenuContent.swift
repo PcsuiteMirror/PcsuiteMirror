@@ -29,6 +29,9 @@ struct MenuContent: View {
         if let note = model.backupNote {
             Text(note)           // whole-device backup status
         }
+        if let note = model.appWindowNote {
+            Text(note)           // app-window status
+        }
         // Connected, but the phone never connected back to the clipboard relay:
         // text still syncs over the control link, images don't, and nothing else
         // would say so.

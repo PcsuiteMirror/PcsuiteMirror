@@ -327,6 +327,11 @@
 "Reset the token?" = "重置口令？";
 "Every client set up with the current token loses access until you give it the new one." = "用当前口令配置的客户端都会失去访问权限，直到换上新口令。";
 
+/* App windows */
+"Open “%@” in a New Window" = "在新窗口打开「%@」";
+"At most %d app windows at a time" = "最多同时打开 %d 个应用窗口";
+"Couldn't open the app window: %@" = "无法打开应用窗口：%@";
+
 /* Whole-device backup */
 "Back Up Phone to This Mac…" = "整机备份到这台 Mac…";
 "Back Up Phone (USB only)" = "整机备份（仅限 USB 连接）";

@@ -108,6 +108,10 @@ final class SessionController {
     /// `onPrivacy` because the phone reports foreground-window privacy as "clear" even
     /// while the keyguard is locked.
     var onLock: ((Bool) -> Void)?
+    /// A `BG_CAST:` message from the phone while mirroring: its foreground app
+    /// (`appPackageName`, `appName`, `appBgCastType`), or app-window news.
+    /// Delivered on the main queue.
+    var onBgCast: (([String: Any]) -> Void)?
     /// Phone IME state, delivered on the main queue while mirroring:
     /// `(active, hasCaret, caretX, caretY)`. `active` = a text field is focused
     /// (so the keyboard should type); `caret*` is the on-device caret in mirror
@@ -144,6 +148,7 @@ final class SessionController {
     private var fileTransDone: DispatchSemaphore?
     private var frameDone: DispatchSemaphore?
     private var privacyDone: DispatchSemaphore?
+    private var bgCastDone: DispatchSemaphore?
     private var cursorDone: DispatchSemaphore?
     private var audioDone: DispatchSemaphore?
     private var watchDone: DispatchSemaphore?
@@ -613,6 +618,23 @@ final class SessionController {
                 privacyPump.name = "privacy-pump"
                 privacyPump.start()
 
+                // BG_CAST poller: the phone's foreground app (what an app window
+                // would open) and app-window news.
+                let bdone = DispatchSemaphore(value: 0)
+                bgCastDone = bdone
+                let bgPump = Thread { [weak self] in
+                    while true {
+                        let raw = sc.next_bg_cast().toString()
+                        if raw.isEmpty { break }     // stopped or stream ended
+                        guard let msg = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+                        else { continue }
+                        self?.emit { self?.onBgCast?(msg) }
+                    }
+                    bdone.signal()
+                }
+                bgPump.name = "bg-cast-pump"
+                bgPump.start()
+
                 // IME caret poller: the phone reports the focused field's caret
                 // position so the PC can place its candidate window there.
                 let cdone = DispatchSemaphore(value: 0)
@@ -755,12 +777,14 @@ final class SessionController {
         sc.stop()                       // unblocks the frame, privacy, IME and audio pumps
         done.wait()                     // block until the frame pump exits
         privacyDone?.wait()             // and the privacy pump
+        bgCastDone?.wait()              // and the BG_CAST pump
         cursorDone?.wait()              // and the IME-caret pump
         audioDone?.wait()               // and the audio pump, if it was armed
         audioPlayer?.stop()             // …then tear the playback graph down
         audioPlayer = nil
         frameDone = nil
         privacyDone = nil
+        bgCastDone = nil
         cursorDone = nil
         audioDone = nil
         privacyActive = false
@@ -876,6 +900,25 @@ final class SessionController {
         }
         t.name = "backup-loop"
         t.start()
+    }
+
+    /// Open an app window for `package` (see `AppWindowController`). Off the main
+    /// thread and `queue` — the phone answers once it has the app on a display of
+    /// its own. Needs mirroring running. `done` runs on the main queue.
+    func openAppWindow(package: String, winId: String, width: Int, height: Int,
+                       _ done: @escaping (Result<PcAppWindow, Error>) -> Void) {
+        guard let s = snapshotSession() else {
+            done(.failure(NSError(domain: "PcsuiteMirror", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: L("Not connected")])))
+            return
+        }
+        Thread.detachNewThread {
+            let r: Result<PcAppWindow, Error>
+            do { r = .success(try s.open_app_window(package, winId, Int64(width), Int64(height))) }
+            catch { r = .failure(NSError(domain: "PcsuiteMirror", code: 2,
+                                         userInfo: [NSLocalizedDescriptionKey: ffiMessage(error)])) }
+            DispatchQueue.main.async { done(r) }
+        }
     }
 
     /// Ask the phone to open its 「备份至电脑」 page. Off both the main thread and

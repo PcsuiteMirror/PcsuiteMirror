@@ -44,15 +44,25 @@ final class AudioChromeModel: ObservableObject {
     @Published var muted = false
 }
 
+/// The open-in-a-window button's state; its own model for the same reason.
+final class AppWindowChromeModel: ObservableObject {
+    /// The app in front on the phone, when there is one to open in a window.
+    @Published var appName: String?
+    /// As many app windows are open as the phone drives, and this app has none.
+    @Published var atLimit = false
+}
+
 struct MirrorChromeView: View {
     @ObservedObject var progress: ChromeProgress
     /// Observed so the icon follows a mute toggled from the menu bar too.
     @ObservedObject var audio: AudioChromeModel
+    @ObservedObject var appWindow: AppWindowChromeModel
     let onClose: () -> Void
     let onMinimize: () -> Void
     let onZoom: () -> Void
     let onKey: (Int) -> Void
     let onToggleMute: () -> Void
+    let onOpenAppWindow: () -> Void
 
     var body: some View {
         let p = progress.pinned ? 1 : progress.p   // pinned → fully shown, ignore hover progress
@@ -72,6 +82,15 @@ struct MirrorChromeView: View {
                 TrafficLights(onClose: onClose, onMinimize: onMinimize, onZoom: onZoom)
                     .fixedSize()   // an NSViewRepresentable otherwise stretches over the whole bar
                 Spacer()
+                // The app in front on the phone, in a window of its own (独立窗口).
+                if let name = appWindow.appName {
+                    NavKey(symbol: "macwindow.badge.plus", action: onOpenAppWindow)
+                        .disabled(appWindow.atLimit)
+                        .opacity(appWindow.atLimit ? 0.4 : 1)
+                        .help(appWindow.atLimit
+                              ? String(format: L("At most %d app windows at a time"), AppModel.maxAppWindows)
+                              : String(format: L("Open “%@” in a New Window"), name))
+                }
                 // Mute this Mac. Only meaningful while the phone is routing its audio
                 // here — otherwise the sound is coming out of the phone and there is
                 // nothing local to silence.
@@ -1075,6 +1094,7 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
     private let linkOverlay = LinkOverlayModel()
     private let statsOverlay = StatsOverlayModel()
     private let audioChrome = AudioChromeModel()
+    private let appWindowChrome = AppWindowChromeModel()
     private var bag = Set<AnyCancellable>()
     private static let defaultScreenH: CGFloat = 640
     private var baseScreenH: CGFloat = defaultScreenH   // screen height in points; window = screen + chrome
@@ -1122,11 +1142,15 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
         let chromeHost = NSHostingView(rootView: MirrorChromeView(
             progress: chromeProgress,
             audio: audioChrome,
+            appWindow: appWindowChrome,
             onClose: { [weak self] in self?.model.closeMirror() },
             onMinimize: { [weak self] in self?.window?.miniaturize(nil) },
             onZoom: { [weak self] in self?.toggleZoom() },
             onKey: { [weak self] code in self?.model.key(code) },
-            onToggleMute: { [weak self] in self?.model.toggleAudioMuted() }
+            onToggleMute: { [weak self] in self?.model.toggleAudioMuted() },
+            onOpenAppWindow: { [weak self] in
+                if let app = self?.model.foregroundApp { self?.model.openInWindow(app) }
+            }
         ))
 
         let overlayHost = NSHostingView(rootView: MirrorOverlays(privacy: privacyOverlay, link: linkOverlay, stats: statsOverlay))
@@ -1191,6 +1215,14 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
         model.$audioMuted
             .receive(on: RunLoop.main)
             .sink { [weak self] on in self?.audioChrome.muted = on }
+            .store(in: &bag)
+        model.$foregroundApp.combineLatest(model.$appWindows)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] app, windows in
+                self?.appWindowChrome.appName = app?.name
+                let hasOne = windows.contains { $0.package == app?.package }
+                self?.appWindowChrome.atLimit = !hasOne && windows.count >= AppModel.maxAppWindows
+            }
             .store(in: &bag)
         // Per-second HUD stats. A closure, not a @Published subscription: publishing
         // these on the model rebuilds the menu-bar dropdown every second.

@@ -1128,6 +1128,83 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - App windows (独立窗口)
+
+    /// The phone's foreground app, as its last `BG_CAST` named it.
+    struct ForegroundApp: Equatable {
+        let package: String
+        let name: String
+    }
+    @Published private(set) var foregroundApp: ForegroundApp?
+    @Published private(set) var appWindows: [AppWindowController] = []
+    /// A transient app-window status line for the menu.
+    @Published private(set) var appWindowNote: String?
+    /// The phone reports how many app windows it can drive
+    /// (`phone_support_bg_cast_count`, 2 on the iQOO 15) but doesn't enforce it;
+    /// the official desktop caps itself, and so do we.
+    static let maxAppWindows = 2
+    private var appWindowSeq = 0
+
+    private func handleBgCast(_ msg: [String: Any]) {
+        // The main screen's foreground app. Our own app is in front while the
+        // phone shows its "mirroring" page — nothing to open there.
+        if let pkg = msg["appPackageName"] as? String, !pkg.isEmpty {
+            guard pkg != "com.vivo.pcsuite", (msg["isEnterPrivacyPage"] as? Bool) != true else {
+                foregroundApp = nil
+                return
+            }
+            let name = (msg["appName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? pkg
+            foregroundApp = ForegroundApp(package: pkg, name: name)
+        } else {
+            // Window news (app exited, privacy page, errors); the window itself
+            // closes when the phone ends its stream.
+            log("[app window] BG_CAST \(msg)")
+        }
+    }
+
+    /// Open the phone's `app` in a window of its own. Needs the mirror running.
+    func openInWindow(_ app: ForegroundApp) {
+        guard mirroring else { return }
+        if let open = appWindows.first(where: { $0.package == app.package }) {
+            open.show()      // the phone allows one window per app
+            return
+        }
+        guard appWindows.count < Self.maxAppWindows else {
+            noteAppWindow(String(format: L("At most %d app windows at a time"), Self.maxAppWindows))
+            return
+        }
+        appWindowSeq += 1
+        let winId = "w\(appWindowSeq)"
+        log("[app window] opening \(app.package) as \(winId)")
+        controller.openAppWindow(package: app.package, winId: winId, width: 720, height: 1280) { [weak self] r in
+            guard let self else { return }
+            switch r {
+            case .success(let handle):
+                let wc = AppWindowController(handle: handle, winId: winId, package: app.package, title: app.name)
+                wc.onClosed = { [weak self] c in self?.appWindows.removeAll { $0 === c } }
+                self.appWindows.append(wc)
+                wc.show()
+            case .failure(let e):
+                self.noteAppWindow(String(format: L("Couldn't open the app window: %@"), e.localizedDescription))
+            }
+        }
+    }
+
+    func closeAppWindows() {
+        for w in appWindows { w.closeWindow() }
+    }
+
+    private var appWindowNoteGen = 0
+    private func noteAppWindow(_ text: String) {
+        appWindowNoteGen += 1
+        let gen = appWindowNoteGen
+        appWindowNote = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.appWindowNoteGen == gen else { return }
+            self.appWindowNote = nil
+        }
+    }
+
     // MARK: - Whole-device backup
 
     /// The phone allows whole-device backup over USB only.
@@ -1959,8 +2036,12 @@ final class AppModel: ObservableObject {
                 self.videoSize = .zero; self.privacyState = ""; self.screenLocked = false
                 self.phoneInputFocused = nil
                 self.mirrorStatsSink?(0, 0)
+                self.foregroundApp = nil
+                // App windows take their input through the mirror's channel.
+                self.closeAppWindows()
             }
         }
+        controller.onBgCast = { [weak self] msg in self?.handleBgCast(msg) }
         controller.onStats = { [weak self] fps, lat in
             self?.mirrorStatsSink?(fps, lat)
         }
