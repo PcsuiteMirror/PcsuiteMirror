@@ -188,6 +188,14 @@ final class SessionController {
     private var pendingMove: (UInt8, Int, Int, Int, Int)?
     private var moveDraining = false
 
+    // MCP screenshots. `grabFramesOn` (lock-guarded) is read when a stream opens;
+    // `grabber` (lock-guarded) is that stream's decoder, read from MCP work threads.
+    // `liveSettings` (on `queue`) is what the running stream was opened with, so
+    // `ensureGrabber` can reopen it the same way.
+    private var grabFramesOn = false
+    private var grabber: FrameGrabber?
+    private var liveSettings: MirrorSettings?
+
     // MARK: - Connect / disconnect
 
     /// `preauthToken` — a token the phone has already accepted, handed over by the
@@ -488,8 +496,13 @@ final class SessionController {
                 let f: HEVCFeeder? = settings.display ? HEVCFeeder() : nil
                 f?.onFormat = { [weak self] w, h in self?.emit { self?.onFormat?(w, h) } }
                 f?.onStats = { [weak self] fps, lat in self?.onStats?(fps, lat) }   // already on main
+                // A second decoder for MCP screenshots, whatever kind of stream this
+                // is (window, audio-only, the agent's own) — only while MCP is on.
+                let g: FrameGrabber? = grabFrames ? FrameGrabber() : nil
                 screen = sc
                 feeder = f
+                lock.lock(); grabber = g; lock.unlock()
+                liveSettings = settings
                 mirrorGen += 1
                 let gen = mirrorGen
                 firstFrameSeen = false
@@ -516,7 +529,9 @@ final class SessionController {
                                 }
                             }
                         }
-                        f?.handle(Data(bytes: v.as_ptr(), count: n))
+                        let au = Data(bytes: v.as_ptr(), count: n)
+                        f?.handle(au)
+                        g?.handle(au)
                     }
                     done.signal()
                     // The stream ended. If we never asked it to stop (the generation
@@ -617,7 +632,7 @@ final class SessionController {
                 scheduleMirrorWatchdog(gen: gen, settings: settings)
                 // Banner labels the per-second `mirror_stats` / `mirror-pipe` lines that
                 // follow, so a captured log self-identifies its transport + encoder params.
-                log("mirroring ✓ transport=\(currentDevice?.transport.rawValue ?? "?") maxSize=\(settings.maxSize) bitrate=\(settings.bitRate) fps=\(settings.frameRate) audio=\(settings.audio)\(settings.display ? "" : " display=off (audio only)")")
+                log("mirroring ✓ transport=\(currentDevice?.transport.rawValue ?? "?") maxSize=\(settings.maxSize) bitrate=\(settings.bitRate) fps=\(settings.frameRate) audio=\(settings.audio)\(settings.display ? "" : " display=off")")
             } catch {
                 emitMirroring(false, nil)
                 log("start mirror failed: \(ffiMessage(error))")
@@ -716,8 +731,58 @@ final class SessionController {
         lockActive = false
         screen = nil
         feeder = nil
+        lock.lock(); grabber = nil; lock.unlock()
+        liveSettings = nil
         emitMirroring(false, nil)
         log("mirroring stopped")
+    }
+
+    // MARK: - MCP (screenshots, input)
+
+    /// Also decode each stream into a `FrameGrabber`, for the MCP server's
+    /// screenshots. Read when a stream opens; `ensureGrabber()` brings along one
+    /// that was already running when this was switched on. Switching it off
+    /// stops the running stream's decoder at once.
+    var grabFrames: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return grabFramesOn }
+        set {
+            lock.lock()
+            grabFramesOn = newValue
+            let dropped = newValue ? nil : grabber
+            if !newValue { grabber = nil }
+            lock.unlock()
+            dropped?.stop()
+        }
+    }
+
+    /// The running stream's decoder, nil when nothing streams or the stream
+    /// opened before `grabFrames` was on. Safe from any thread.
+    func frameGrabber() -> FrameGrabber? {
+        lock.lock(); defer { lock.unlock() }; return grabber
+    }
+
+    /// Reopen a running stream that has no decoder — it began before MCP was
+    /// switched on — with the settings it has, so it gets one. A decoder can't
+    /// just be attached: the phone sends the parameter sets and a keyframe only
+    /// when a stream starts. The window blinks once; it happens at most once per
+    /// stream, on the first screenshot that needs it.
+    func ensureGrabber() {
+        queue.async { [self] in
+            guard screen != nil, frameGrabber() == nil, grabFrames, let settings = liveSettings else { return }
+            log("reopening the stream so MCP screenshots can decode it")
+            stopMirrorLocked()
+            startMirrorLocked(settings: settings)
+        }
+    }
+
+    /// Run one input call on the input queue and wait for it — the MCP tools'
+    /// path, so their events stay in order with the window's. false when there is
+    /// no session or the core didn't take the event (no control channel yet).
+    func inputSync(_ body: (PcSession) -> Bool) -> Bool {
+        inputQueue.sync {
+            guard let s = snapshotSession() else { return false }
+            return body(s)
+        }
     }
 
     // MARK: - Verify loop

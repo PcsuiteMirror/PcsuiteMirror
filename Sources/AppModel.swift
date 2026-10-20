@@ -11,6 +11,14 @@ enum MirrorLink: Equatable {
     case lost          // the link dropped and we are not (or no longer) reconnecting
 }
 
+/// A phone notification as the relay forwarded it, kept for the MCP tools.
+struct ForwardedNotification {
+    let app: String
+    let title: String
+    let content: String
+    let at: Date
+}
+
 /// Observable app state + intent surface for the UI. All mutations happen on the
 /// main thread (SwiftUI actions, plus controller callbacks which hop to main).
 final class AppModel: ObservableObject {
@@ -122,6 +130,11 @@ final class AppModel: ObservableObject {
     /// Outlives a dropped link like an open mirror window does, so a recovered
     /// session resumes it; cleared when the user ends the session or the wait.
     @Published private(set) var audioOnly = false
+    /// The stream is open for the MCP tools alone: an agent looked at or operated
+    /// the screen with no window up. Nothing is shown — the frames are decoded
+    /// only for screenshots. Ends after `agentIdleTimeout` without screen tools,
+    /// when the window or an audio-only stream takes over, or with the session.
+    @Published private(set) var agentStream = false
     @Published private(set) var lastDevice: DeviceRef?
     /// The remembered-device roster (device-centric; most-recent first).
     @Published private(set) var knownDevices: [KnownDevice]
@@ -213,6 +226,25 @@ final class AppModel: ObservableObject {
     /// the pointer is in, making the menu impossible to use during a mirror.
     var mirrorStatsSink: ((Double, Double) -> Void)?
 
+    // Agent (MCP) server — Settings › Agent. It lives as long as the app.
+    let mcp = MCPServer()
+    @Published var mcpEnabled: Bool { didSet { Store.mcpEnabled = mcpEnabled; applyMCPEnabled() } }
+    @Published var mcpAllowFileChanges: Bool { didSet { Store.mcpAllowFileChanges = mcpAllowFileChanges } }
+    @Published var mcpPort: Int { didSet { Store.mcpPort = mcpPort; if mcpEnabled { mcp.restart() } } }
+
+    // What the MCP tools read besides the published state (main thread). Plain
+    // properties, not @Published: anything published rebuilds the menu.
+    private var agentLastUse = Date.distantPast
+    private var agentIdleTimer: Timer?
+    /// How long the agent's background stream outlives its last screen tool.
+    static let agentIdleTimeout: TimeInterval = 60
+    /// Phone notifications forwarded while the relay is on, oldest first.
+    private(set) var recentNotifications: [ForwardedNotification] = []
+    private(set) var lastCodeAt: Date?
+    /// Whether the phone reports a focused text field on the current stream;
+    /// nil until it has said either way.
+    private(set) var phoneInputFocused: Bool?
+
     init() {
         autoReconnect = Store.autoReconnect
         reconnectLimit = Store.reconnectAttempts
@@ -232,7 +264,21 @@ final class AppModel: ObservableObject {
         audioEnabled = Store.mirrorAudio
         lastDevice = Store.lastDevice
         knownDevices = Store.knownDevices
+        mcpEnabled = Store.mcpEnabled
+        mcpAllowFileChanges = Store.mcpAllowFileChanges
+        mcpPort = Store.mcpPort
         wire()
+        // Tools in place before the server can take a request.
+        MCPTools.registerAll(into: mcp, phone: MCPPhone(app: self))
+        #if DEBUG
+        // Dev aid: a fixed MCP token for scripted tests, so they needn't read (or
+        // print) the keychain one. Debug builds only.
+        if let t = ProcessInfo.processInfo.environment["PCSUITE_MCP_TOKEN"], !t.isEmpty {
+            mcp.tokenProvider = { t }
+        }
+        #endif
+        controller.grabFrames = mcpEnabled
+        if mcpEnabled { mcp.start() }
         // 互传「我的设备」→ this Mac works only while something listens on :10191,
         // session or not — arm it for the app's lifetime (after wire(), so its
         // events reach onFileTransfer).
@@ -327,7 +373,8 @@ final class AppModel: ObservableObject {
                 : String(format: L("Waiting for %@ to come back…"), d.displayName)
         case .connected(let d):
             let line = "\(L("Connected")) · \(d.displayName)"
-            return audioOnly ? "\(line) · \(L("audio only"))" : line
+            if audioOnly { return "\(line) · \(L("audio only"))" }
+            return agentStream ? "\(line) · \(L("agent in control"))" : line
         // Just the fact: a menu is as wide as its widest row, and a core error
         // runs to a full sentence. The text itself is one click away (copyFailure)
         // and in the banner that announced it.
@@ -984,6 +1031,13 @@ final class AppModel: ObservableObject {
         audioEnabled = Store.mirrorAudio
         audioMuted = false
         audioOnly = false
+        // The MCP token goes with the rest: clients have to be set up again.
+        MCPToken.remove()
+        mcpEnabled = Store.mcpEnabled
+        mcpAllowFileChanges = Store.mcpAllowFileChanges
+        mcpPort = Store.mcpPort
+        recentNotifications = []
+        lastCodeAt = nil
         lastDevice = nil
         knownDevices = []
         activeDeviceId = nil
@@ -1518,16 +1572,18 @@ final class AppModel: ObservableObject {
             controller.stopMirror()
             log("audio-only stream → mirror window")
         }
+        handOverAgentStream(to: "mirror window")
         mirror.show()
     }
-    /// Close the picture — or, with no window up, end an audio-only stream: the
-    /// phone's own 「关闭投屏」 lands here too, and to the phone that stream is a cast.
+    /// Close the picture — or, with no window up, end an audio-only or agent
+    /// stream: the phone's own 「关闭投屏」 lands here too, and to the phone either
+    /// stream is a cast.
     func closeMirror() {
-        if audioOnly { stopAudioOnly() } else { mirror.close() }
+        if audioOnly { stopAudioOnly() } else if agentStream { stopAgentStream() } else { mirror.close() }
     }
 
-    /// The mirror picture is on screen (as opposed to an audio-only stream).
-    var pictureShowing: Bool { mirroring && !audioOnly }
+    /// The mirror picture is on screen (as opposed to an audio-only or agent stream).
+    var pictureShowing: Bool { mirroring && !audioOnly && !agentStream }
 
     /// Encoder settings for an audio-only stream. The phone streams its audio
     /// only on an open mirror stream, so one is opened at the cheapest settings
@@ -1548,6 +1604,7 @@ final class AppModel: ObservableObject {
         guard isConnected else { return }
         if !audioEnabled { setAudio(true) }   // persisted, like the menu's own switch
         guard !mirror.isShowing, !audioOnly else { return }
+        handOverAgentStream(to: "audio-only stream")
         audioOnly = true
         controller.startMirror(settings: audioOnlySettings)
         log("audio-only stream: starting (no picture)")
@@ -1616,6 +1673,81 @@ final class AppModel: ObservableObject {
 
     /// Whether the phone is currently showing a secure/privacy screen.
     var privacyActive: Bool { !privacyState.isEmpty && privacyState != "clear" }
+
+    // MARK: - Agent (MCP)
+
+    private func applyMCPEnabled() {
+        controller.grabFrames = mcpEnabled
+        if mcpEnabled { mcp.start() } else { mcp.stop(); stopAgentStream() }
+    }
+
+    /// The agent's background stream: no picture, no audio (the phone keeps its
+    /// own), and no more resolution than a screenshot uses (`ScreenSpace.maxEdge`).
+    private var agentSettings: MirrorSettings {
+        MirrorSettings(maxSize: MirrorResolution.medium.maxSize, bitRate: MirrorBitrate.m8.bps,
+                       frameRate: MirrorFrameRate.fps30.fps, audio: false, display: false)
+    }
+
+    /// An MCP tool needs the phone's screen: a stream for input, and with
+    /// `picture` its frames decoded as well. Whatever stream is open serves —
+    /// the window, audio-only, or the agent's own — and the agent's is opened
+    /// when there is none. Every call counts as use and holds off the idle stop.
+    /// false = not connected.
+    func agentUseScreen(picture: Bool) -> Bool {
+        guard isConnected else { return false }
+        agentLastUse = Date()
+        if agentStream {
+            // A no-op while it streams (or is starting); a retry if the last start failed.
+            if !mirroring { controller.startMirror(settings: agentSettings) }
+            return true
+        }
+        if mirror.isShowing || audioOnly {
+            // A stream opened before MCP was switched on has no decoder yet.
+            if picture, mirroring { controller.ensureGrabber() }
+            return true
+        }
+        agentStream = true
+        controller.startMirror(settings: agentSettings)
+        agentIdleTimer?.invalidate()
+        agentIdleTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            guard let self, Date().timeIntervalSince(self.agentLastUse) >= Self.agentIdleTimeout else { return }
+            log("agent stream: no screen tool for \(Int(Self.agentIdleTimeout))s")
+            self.stopAgentStream()
+        }
+        log("agent stream: starting (no window)")
+        return true
+    }
+
+    func stopAgentStream() {
+        guard agentStream else { return }
+        clearAgentStream()
+        controller.stopMirror()
+        log("agent stream: stopped")
+    }
+
+    /// The window or an audio-only stream is about to open its own stream; the
+    /// agent's gives way. The new one is decoded too, so the agent carries on.
+    private func handOverAgentStream(to what: String) {
+        guard agentStream else { return }
+        clearAgentStream()
+        controller.stopMirror()
+        log("agent stream → \(what)")
+    }
+
+    private func clearAgentStream() {
+        agentStream = false
+        agentIdleTimer?.invalidate()
+        agentIdleTimer = nil
+    }
+
+    /// The running stream's screenshot decoder. Any thread.
+    func agentFrameGrabber() -> FrameGrabber? { controller.frameGrabber() }
+
+    /// Inject input on the live session, in order with the window's. Blocks until
+    /// it is sent; call from an MCP work thread, not main.
+    func agentInput(_ body: (PcSession) -> Bool) -> Bool { controller.inputSync(body) }
+
+    static let recentNotificationLimit = 50
 
     // MARK: - Controller wiring (callbacks arrive on main)
 
@@ -1702,6 +1834,9 @@ final class AppModel: ObservableObject {
                 self.activeDeviceId = nil
                 self.fileTransferNote = nil
                 self.clipboardLink = .off
+                // The stream went with the session; an agent that wants the screen
+                // again opens a new one. Not resumed on reconnect, unlike the window.
+                self.clearAgentStream()
                 if let p = self.pendingSend {
                     self.abandonPendingSend(String(format: L("Couldn't connect to %@ — files not sent."), p.name))
                 }
@@ -1725,6 +1860,7 @@ final class AppModel: ObservableObject {
             self.displayLayer = layer
             if !on {
                 self.videoSize = .zero; self.privacyState = ""; self.screenLocked = false
+                self.phoneInputFocused = nil
                 self.mirrorStatsSink?(0, 0)
             }
         }
@@ -1735,6 +1871,7 @@ final class AppModel: ObservableObject {
         controller.onLock = { [weak self] locked in self?.screenLocked = locked }
         controller.onInputState = { [weak self] active, hasCaret, x, y in
             guard let self else { return }
+            self.phoneInputFocused = active
             self.imeActiveSink?(active)        // gate the keyboard on input mode
             if !active {
                 self.imeCursorSink?(nil)       // field gone → fall back to pointer
@@ -1747,14 +1884,19 @@ final class AppModel: ObservableObject {
         }
         controller.onVerifyCode = { [weak self] code in
             self?.lastCode = code
+            self?.lastCodeAt = Date()
             Pasteboard.copy(code)
             Notifier.postCode(code)
         }
         // The phone stops sending once the relay is switched off; this guard only
         // catches one already in flight at that moment.
         controller.onNotification = { [weak self] app, title, content in
-            guard self?.notifyEnabled == true else { return }
+            guard let self, self.notifyEnabled else { return }
             Notifier.postPhoneNotification(app: app, title: title, body: content)
+            self.recentNotifications.append(ForwardedNotification(app: app, title: title, content: content, at: Date()))
+            if self.recentNotifications.count > Self.recentNotificationLimit {
+                self.recentNotifications.removeFirst(self.recentNotifications.count - Self.recentNotificationLimit)
+            }
         }
         // The phone's own function buttons on this Mac's card in its connection center.
         // 「投屏」 arrives as openVivoScreen: open the mirror window (which starts the

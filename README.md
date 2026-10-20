@@ -45,6 +45,34 @@ reads `~/.config/pcsuite/config.json` (see
 [`../pcsuite-rs/pcsuite.example.json`](../pcsuite-rs/pcsuite.example.json)). With
 neither set, the core uses placeholder values that will not pair.
 
+## Agent (MCP)
+
+**Settings › Agent** turns on a local [MCP] server so AI agents on this Mac
+(Claude Code, Codex, …) can see and operate the connected phone. It is
+Streamable HTTP on `http://127.0.0.1:8775/mcp`, loopback only, with a bearer
+token kept in the keychain; the tab shows a ready-to-paste `claude mcp add` line.
+
+- **Screen** — `screenshot`, `tap`, `long_press`, `swipe`, `press_key`,
+  `type_text`. All positions are pixels in the screenshot (long edge 1280).
+  With no mirror window open, these open a background stream (the phone shows
+  it is being cast) that stops 60 s after the last screen tool.
+- **Files** — `list_files`, `download_files`, `upload_files`, `create_folder`;
+  `rename_file` / `delete_files` only while the user allows file changes (off by
+  default).
+- **Device** — `get_state`, `connect`, `list_notifications` (with the latest SMS
+  code).
+- **USB only (adb)** — `ui_tree` (on-screen elements with tap positions),
+  `launch_app`, `list_apps`.
+
+The server lives in the app rather than in a separate process because the phone
+allows one control session at a time — a second client would knock the app off.
+It never answers `404` to a session id it doesn't know (the official TypeScript
+SDK, which Claude Code uses, doesn't re-initialize after one, so an idle hour or
+an app restart would leave the client disconnected), and it reopens its listener
+on its own after a failure or a wake from sleep.
+
+[MCP]: https://modelcontextprotocol.io
+
 ## License
 
 Copyright (C) 2026 xVanTuring

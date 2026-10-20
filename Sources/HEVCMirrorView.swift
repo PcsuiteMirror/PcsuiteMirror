@@ -84,7 +84,18 @@ final class HEVCFeeder {
     }
 
     private func buildFormat() {
-        guard let vps, let sps, let pps else { return }
+        guard let vps, let sps, let pps, let fmt = Self.makeFormat(vps: vps, sps: sps, pps: pps) else { return }
+        format = fmt
+        // Use the *presentation* (clean-aperture) size, not the coded size: when the
+        // encoder pads to a block multiple, the coded width/height carries extra edge
+        // pixels that would show as a black bar if we sized the window to them.
+        let d = CMVideoFormatDescriptionGetPresentationDimensions(fmt, usePixelAspectRatio: true, useCleanAperture: true)
+        onFormat?(Int(d.width.rounded()), Int(d.height.rounded()))
+    }
+
+    /// The format description for one set of parameter-set NALs (VPS/SPS/PPS).
+    /// Shared with `FrameGrabber`, which decodes the same stream for screenshots.
+    static func makeFormat(vps: Data, sps: Data, pps: Data) -> CMVideoFormatDescription? {
         var fmt: CMVideoFormatDescription?
         let status = vps.withUnsafeBytes { v in
             sps.withUnsafeBytes { s in
@@ -106,16 +117,8 @@ final class HEVCFeeder {
                 }
             }
         }
-        if status == noErr, let fmt {
-            format = fmt
-            // Use the *presentation* (clean-aperture) size, not the coded size: when the
-            // encoder pads to a block multiple, the coded width/height carries extra edge
-            // pixels that would show as a black bar if we sized the window to them.
-            let d = CMVideoFormatDescriptionGetPresentationDimensions(fmt, usePixelAspectRatio: true, useCleanAperture: true)
-            onFormat?(Int(d.width.rounded()), Int(d.height.rounded()))
-        } else {
-            log("format description failed: \(status)")
-        }
+        if status != noErr { log("format description failed: \(status)") }
+        return status == noErr ? fmt : nil
     }
 
     /// Split Annex-B (`00 00 01` / `00 00 00 01` start codes) into NAL payloads.

@@ -110,7 +110,7 @@ struct IdentityTab: View {
 /// The tabs, in toolbar order. Each carries the SF Symbol and the height its
 /// content wants — the window resizes to the selected tab, Preferences-style.
 enum PreferencesTab: Int, CaseIterable {
-    case general, mirroring, notifications, identity, account
+    case general, mirroring, notifications, identity, account, agent
 
     var title: String {
         switch self {
@@ -119,6 +119,7 @@ enum PreferencesTab: Int, CaseIterable {
         case .notifications: return L("Notifications")
         case .identity: return L("Identity")
         case .account: return L("Account")
+        case .agent: return L("Agent")
         }
     }
     var symbol: String {
@@ -128,6 +129,7 @@ enum PreferencesTab: Int, CaseIterable {
         case .notifications: return "bell.badge"
         case .identity: return "person.text.rectangle"
         case .account: return "person.crop.circle"
+        case .agent: return "terminal"
         }
     }
     var height: CGFloat {
@@ -137,6 +139,7 @@ enum PreferencesTab: Int, CaseIterable {
         case .notifications: return 300
         case .identity: return 540
         case .account: return 580
+        case .agent: return 620
         }
     }
 
@@ -147,6 +150,7 @@ enum PreferencesTab: Int, CaseIterable {
         case .notifications: NotificationsTab(model: model)
         case .identity: IdentityTab()
         case .account: AccountTab(appModel: model)
+        case .agent: AgentTab(model: model)
         }
     }
 }

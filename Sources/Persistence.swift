@@ -464,6 +464,30 @@ enum Store {
         set { d.set(newValue, forKey: "vivoRegistered") }
     }
 
+    // MARK: - Agent (MCP server)
+
+    /// Run the local MCP server, so AI agents on this Mac can see and operate the
+    /// phone. Off by default: it is remote control of the phone, opted into.
+    static var mcpEnabled: Bool {
+        get { flag("mcpEnabled", default: false) }
+        set { d.set(newValue, forKey: "mcpEnabled") }
+    }
+    /// The server's loopback port. 8775 by default — next to UniReader (8773)
+    /// and Perch (8774), so several of these can be configured side by side.
+    static var mcpPort: Int {
+        get {
+            let v = d.integer(forKey: "mcpPort")
+            return (1024...65535).contains(v) ? v : MCPServer.defaultPort
+        }
+        set { d.set(newValue, forKey: "mcpPort") }
+    }
+    /// Let agents rename and delete phone files. Off by default — a delete on the
+    /// phone can't be undone from here. Read from MCP work threads on every call.
+    static var mcpAllowFileChanges: Bool {
+        get { flag("mcpAllowFileChanges", default: false) }
+        set { d.set(newValue, forKey: "mcpAllowFileChanges") }
+    }
+
     // MARK: - Reset
 
     /// Forget every persisted setting, as if the app had just been installed.

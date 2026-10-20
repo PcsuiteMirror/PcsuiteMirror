@@ -292,3 +292,37 @@
 "Current version" = "当前版本";
 "Updates" = "更新";
 "Updates are signed and verified before they install. A background check that finds one shows it in the menu instead of interrupting you." = "更新在安装前会校验签名。后台检查发现新版本时，只在菜单里显示入口，不会弹窗打断你。";
+
+/* Agent (MCP server) */
+"agent in control" = "Agent 控制中";
+"Agent" = "Agent";
+"Enable MCP server" = "启用 MCP 服务";
+"Status" = "状态";
+"Running at %@" = "运行中：%@";
+"Starting…" = "正在启动…";
+"Stopped" = "已停止";
+"Agent (MCP) Service" = "Agent（MCP）服务";
+"Lets AI agents on this Mac (Claude Code, Codex, …) see and operate the connected phone through the Model Context Protocol: screenshots, taps and typing, phone files. Only programs on this Mac can connect, and only with the token below. With no mirror window open, an agent that uses the screen starts a background stream — the phone shows it is being cast — which stops 60 seconds after its last screen action." = "让本机的 AI Agent（Claude Code、Codex 等）通过 Model Context Protocol 查看并操作已连接的手机：截图、点击和输入文字、手机文件。只有本机程序能连接，而且必须带上下面的口令。没有打开投屏窗口时，Agent 用到屏幕会在后台开一路投屏流（手机上会显示正在投屏），最后一次屏幕操作 60 秒后自动关闭。";
+"Allow renaming and deleting phone files" = "允许重命名和删除手机文件";
+"Permissions" = "权限";
+"Agents can always browse, download and upload files and create folders. A file deleted on the phone can't be restored from here. Clients read the list of tools when they connect, so reconnect them after changing this (in Claude Code: /mcp)." = "浏览、下载、上传文件和新建文件夹始终可用。手机上删除的文件无法从这里恢复。客户端在连接时读取工具列表，改了这一项后需要重新连接客户端（Claude Code 里用 /mcp）。";
+"Port" = "端口";
+"Port must be between 1024 and 65535." = "端口必须在 1024 到 65535 之间。";
+"Press Return to apply a port change." = "改了端口后按回车生效。";
+"Network" = "网络";
+"Token" = "口令";
+"Copy" = "复制";
+"Reset Token" = "重置口令";
+"Can't read the access token from the keychain." = "无法从钥匙串读取访问口令。";
+"Cannot listen on port %d: %@" = "无法监听端口 %d：%@";
+"Clients send it as “Authorization: Bearer <token>”. Resetting it locks out every client until it is given the new one." = "客户端需在请求头里带上「Authorization: Bearer <口令>」。重置口令后，所有客户端在换上新口令之前都无法访问。";
+"Claude Code" = "Claude Code";
+"Generic JSON (mcpServers)" = "通用 JSON（mcpServers）";
+"Client Configuration" = "客户端配置";
+"Other clients need the same URL and token header; see their documentation for the exact syntax." = "其他客户端用同一个 URL 和口令请求头，具体写法见各自文档。";
+"No client connected." = "没有客户端连接。";
+"Connected Clients" = "已连接的客户端";
+"No calls yet." = "还没有调用记录。";
+"Recent Calls" = "最近调用";
+"Reset the token?" = "重置口令？";
+"Every client set up with the current token loses access until you give it the new one." = "用当前口令配置的客户端都会失去访问权限，直到换上新口令。";

@@ -266,3 +266,37 @@
 "Current version" = "Current version";
 "Updates" = "Updates";
 "Updates are signed and verified before they install. A background check that finds one shows it in the menu instead of interrupting you." = "Updates are signed and verified before they install. A background check that finds one shows it in the menu instead of interrupting you.";
+
+/* Agent (MCP server) */
+"agent in control" = "agent in control";
+"Agent" = "Agent";
+"Enable MCP server" = "Enable MCP server";
+"Status" = "Status";
+"Running at %@" = "Running at %@";
+"Starting…" = "Starting…";
+"Stopped" = "Stopped";
+"Agent (MCP) Service" = "Agent (MCP) Service";
+"Lets AI agents on this Mac (Claude Code, Codex, …) see and operate the connected phone through the Model Context Protocol: screenshots, taps and typing, phone files. Only programs on this Mac can connect, and only with the token below. With no mirror window open, an agent that uses the screen starts a background stream — the phone shows it is being cast — which stops 60 seconds after its last screen action." = "Lets AI agents on this Mac (Claude Code, Codex, …) see and operate the connected phone through the Model Context Protocol: screenshots, taps and typing, phone files. Only programs on this Mac can connect, and only with the token below. With no mirror window open, an agent that uses the screen starts a background stream — the phone shows it is being cast — which stops 60 seconds after its last screen action.";
+"Allow renaming and deleting phone files" = "Allow renaming and deleting phone files";
+"Permissions" = "Permissions";
+"Agents can always browse, download and upload files and create folders. A file deleted on the phone can't be restored from here. Clients read the list of tools when they connect, so reconnect them after changing this (in Claude Code: /mcp)." = "Agents can always browse, download and upload files and create folders. A file deleted on the phone can't be restored from here. Clients read the list of tools when they connect, so reconnect them after changing this (in Claude Code: /mcp).";
+"Port" = "Port";
+"Port must be between 1024 and 65535." = "Port must be between 1024 and 65535.";
+"Press Return to apply a port change." = "Press Return to apply a port change.";
+"Network" = "Network";
+"Token" = "Token";
+"Copy" = "Copy";
+"Reset Token" = "Reset Token";
+"Can't read the access token from the keychain." = "Can't read the access token from the keychain.";
+"Cannot listen on port %d: %@" = "Cannot listen on port %d: %@";
+"Clients send it as “Authorization: Bearer <token>”. Resetting it locks out every client until it is given the new one." = "Clients send it as “Authorization: Bearer <token>”. Resetting it locks out every client until it is given the new one.";
+"Claude Code" = "Claude Code";
+"Generic JSON (mcpServers)" = "Generic JSON (mcpServers)";
+"Client Configuration" = "Client Configuration";
+"Other clients need the same URL and token header; see their documentation for the exact syntax." = "Other clients need the same URL and token header; see their documentation for the exact syntax.";
+"No client connected." = "No client connected.";
+"Connected Clients" = "Connected Clients";
+"No calls yet." = "No calls yet.";
+"Recent Calls" = "Recent Calls";
+"Reset the token?" = "Reset the token?";
+"Every client set up with the current token loses access until you give it the new one." = "Every client set up with the current token loses access until you give it the new one.";
