@@ -488,6 +488,24 @@ enum Store {
         set { d.set(newValue, forKey: "mcpAllowFileChanges") }
     }
 
+    // MARK: - Whole-device backup
+
+    /// Where the phone's backup app writes whole-device backups. The phone can
+    /// move it (its 「备份至电脑」 page offers that); the core reports the move.
+    static var backupRoot: String {
+        get { d.string(forKey: "backupRoot") ?? defaultBackupRoot }
+        set {
+            d.set(newValue, forKey: "backupRoot")
+            if !backupHistory.contains(newValue) { backupHistory.append(newValue) }
+        }
+    }
+    static let defaultBackupRoot = NSHomeDirectory() + "/Documents/PcsuiteMirror/整机备份"
+    /// Every backup directory used so far — the phone lists records from them.
+    static var backupHistory: [String] {
+        get { d.stringArray(forKey: "backupHistory") ?? [backupRoot] }
+        set { d.set(newValue, forKey: "backupHistory") }
+    }
+
     // MARK: - Reset
 
     /// Forget every persisted setting, as if the app had just been installed.

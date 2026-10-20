@@ -326,3 +326,28 @@
 "Recent Calls" = "最近调用";
 "Reset the token?" = "重置口令？";
 "Every client set up with the current token loses access until you give it the new one." = "用当前口令配置的客户端都会失去访问权限，直到换上新口令。";
+
+/* Whole-device backup */
+"Back Up Phone to This Mac…" = "整机备份到这台 Mac…";
+"Back Up Phone (USB only)" = "整机备份（仅限 USB 连接）";
+"Not connected" = "未连接";
+"Turn off Super Power Saving on the phone to back up" = "手机处于超级省电模式，请先关闭再备份";
+"Backup page opened on the phone — continue there" = "已在手机上打开「备份至电脑」，请在手机上继续操作";
+"Couldn't open the phone's backup page: %@" = "无法打开手机的备份页面：%@";
+"Backup: getting ready" = "整机备份：准备中";
+"Backup: in progress…" = "整机备份：正在备份…";
+"Backup: %d%% done…" = "整机备份：已完成 %d%%…";
+"Backup complete" = "整机备份完成";
+"Backup failed" = "整机备份失败";
+"Backup finished" = "整机备份已结束";
+"Backup cancelled" = "整机备份已取消";
+"Backup: preparing data…" = "整机备份：正在整理数据…";
+"Backup: cancelling…" = "整机备份：正在取消…";
+"Restore: getting ready" = "恢复：准备中";
+"Restore: in progress…" = "恢复：正在恢复…";
+"Restore failed" = "恢复失败";
+"Restore complete" = "恢复完成";
+"Restore finished" = "恢复已结束";
+"Restore cancelled" = "恢复已取消";
+"Restore: checking for duplicates…" = "恢复：正在识别重复数据…";
+"Restore: cancelling…" = "恢复：正在取消…";

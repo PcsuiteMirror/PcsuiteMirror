@@ -69,6 +69,8 @@ final class AppModel: ObservableObject {
     /// Light file-transfer status line ("Sending…" / "Sent…" / "Received…"),
     /// shown in the menu for a few seconds; nil when idle.
     @Published private(set) var fileTransferNote: String?
+    /// Whole-device backup status line (the phone's backup app reports it).
+    @Published private(set) var backupNote: String?
     /// The live session's clipboard link (`.off` when disconnected). `.down` is
     /// the case worth a menu line: connected, yet only text syncs.
     @Published private(set) var clipboardLink: ClipLink = .off
@@ -1126,6 +1128,90 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Whole-device backup
+
+    /// The phone allows whole-device backup over USB only.
+    var connectedOverUSB: Bool {
+        if case .connected(let d) = state { return d.transport == .usb }
+        return false
+    }
+
+    /// Open the phone's 「备份至电脑」 page; the backup itself is driven from there.
+    func openPhoneBackup() {
+        controller.openPhoneBackup { [weak self] r in
+            guard let self else { return }
+            switch r {
+            case .success("power_save"):
+                self.noteBackup(L("Turn off Super Power Saving on the phone to back up"))
+            case .success:
+                self.noteBackup(L("Backup page opened on the phone — continue there"))
+            case .failure(let e):
+                self.noteBackup(String(format: L("Couldn't open the phone's backup page: %@"), e.localizedDescription))
+            }
+        }
+    }
+
+    private func handleBackupEvent(_ ev: [String: Any]) {
+        let data = ev["data"] as? [String: Any]
+        switch ev["type"] as? String {
+        case "pathChanged":
+            if let path = ev["path"] as? String { Store.backupRoot = path }
+        case "backupStatus":
+            // DEVICE_BACKUP_STATUS in the official desktop.
+            let (text, done): (String, Bool)
+            switch data?["backupStatus"] as? Int {
+            case 1: (text, done) = (L("Backup: getting ready"), false)
+            case 2:
+                // backupProgress is a percentage (0–100) as the phone reports it.
+                if let p = data?["backupProgress"] as? Double, p > 0 {
+                    (text, done) = (String(format: L("Backup: %d%% done…"), Int(p)), false)
+                } else {
+                    (text, done) = (L("Backup: in progress…"), false)
+                }
+            case 3: (text, done) = (L("Backup complete"), true)
+            case 4: (text, done) = (L("Backup failed"), true)
+            case 5: (text, done) = (L("Backup finished"), true)
+            case 6: (text, done) = (L("Backup cancelled"), true)
+            case 7: (text, done) = (L("Backup: preparing data…"), false)
+            case 8: (text, done) = (L("Backup: cancelling…"), false)
+            default: return
+            }
+            noteBackup(text, sticky: !done)
+        case "restoreStatus":
+            // DEVICE_RESTORE_STATUS in the official desktop.
+            let (text, done): (String, Bool)
+            switch data?["restoreStatus"] as? Int {
+            case 1: (text, done) = (L("Restore: getting ready"), false)
+            case 2: (text, done) = (L("Restore: in progress…"), false)
+            case 3: (text, done) = (L("Restore failed"), true)
+            case 4: (text, done) = (L("Restore complete"), true)
+            case 5: (text, done) = (L("Restore finished"), true)
+            case 6: (text, done) = (L("Restore cancelled"), true)
+            case 7: (text, done) = (L("Restore: checking for duplicates…"), false)
+            case 8: (text, done) = (L("Restore: cancelling…"), false)
+            default: return
+            }
+            noteBackup(text, sticky: !done)
+        case "appClosed", "ended":
+            backupNote = nil
+        default:
+            break
+        }
+    }
+
+    /// Show a backup status line; clears itself after a while unless `sticky`.
+    private var backupNoteGen = 0
+    private func noteBackup(_ text: String, sticky: Bool = false) {
+        backupNoteGen += 1
+        let gen = backupNoteGen
+        backupNote = text
+        guard !sticky else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, self.backupNoteGen == gen else { return }
+            self.backupNote = nil
+        }
+    }
+
     // MARK: - Auto-reconnect on unexpected loss
 
     /// An established session ended on its own. A dropped link (USB unplug, Wi-Fi
@@ -1843,6 +1929,7 @@ final class AppModel: ObservableObject {
                 self.deviceInfo = nil
                 self.activeDeviceId = nil
                 self.fileTransferNote = nil
+                self.backupNote = nil
                 self.clipboardLink = .off
                 // The stream went with the session; an agent that wants the screen
                 // again opens a new one. Not resumed on reconnect, unlike the window.
@@ -1900,6 +1987,7 @@ final class AppModel: ObservableObject {
         }
         // The phone stops sending once the relay is switched off; this guard only
         // catches one already in flight at that moment.
+        controller.onBackupEvent = { [weak self] ev in self?.handleBackupEvent(ev) }
         controller.onNotification = { [weak self] app, title, content in
             guard let self, self.notifyEnabled else { return }
             Notifier.postPhoneNotification(app: app, title: title, body: content)

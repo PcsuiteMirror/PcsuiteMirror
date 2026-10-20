@@ -300,3 +300,28 @@
 "Recent Calls" = "Recent Calls";
 "Reset the token?" = "Reset the token?";
 "Every client set up with the current token loses access until you give it the new one." = "Every client set up with the current token loses access until you give it the new one.";
+
+/* Whole-device backup */
+"Back Up Phone to This Mac…" = "Back Up Phone to This Mac…";
+"Back Up Phone (USB only)" = "Back Up Phone (USB only)";
+"Not connected" = "Not connected";
+"Turn off Super Power Saving on the phone to back up" = "Turn off Super Power Saving on the phone to back up";
+"Backup page opened on the phone — continue there" = "Backup page opened on the phone — continue there";
+"Couldn't open the phone's backup page: %@" = "Couldn't open the phone's backup page: %@";
+"Backup: getting ready" = "Backup: getting ready";
+"Backup: in progress…" = "Backup: in progress…";
+"Backup: %d%% done…" = "Backup: %d%% done…";
+"Backup complete" = "Backup complete";
+"Backup failed" = "Backup failed";
+"Backup finished" = "Backup finished";
+"Backup cancelled" = "Backup cancelled";
+"Backup: preparing data…" = "Backup: preparing data…";
+"Backup: cancelling…" = "Backup: cancelling…";
+"Restore: getting ready" = "Restore: getting ready";
+"Restore: in progress…" = "Restore: in progress…";
+"Restore failed" = "Restore failed";
+"Restore complete" = "Restore complete";
+"Restore finished" = "Restore finished";
+"Restore cancelled" = "Restore cancelled";
+"Restore: checking for duplicates…" = "Restore: checking for duplicates…";
+"Restore: cancelling…" = "Restore: cancelling…";

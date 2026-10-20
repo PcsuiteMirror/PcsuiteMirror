@@ -78,6 +78,9 @@ final class SessionController {
     /// A phone notification was forwarded: `(appName, title, content)`. Delivered on
     /// the main queue while connected (if the notify feature is armed).
     var onNotification: ((String, String, String) -> Void)?
+    /// An event from the phone's backup app, as the core's JSON object (see
+    /// `pcsuite_core::backup::start`). Delivered on the main queue; USB sessions only.
+    var onBackupEvent: (([String: Any]) -> Void)?
     /// The phone's connection center asked this PC to do something with one of its
     /// function buttons: `(name, msgId)` — `openVivoScreen` is its 「投屏」,
     /// `closeVivoScreen` stops it. Delivered on the main queue; the handler owns the
@@ -136,6 +139,7 @@ final class SessionController {
 
     private var verifyDone: DispatchSemaphore?
     private var notifyDone: DispatchSemaphore?
+    private var backupDone: DispatchSemaphore?
     private var centerDone: DispatchSemaphore?
     private var fileTransDone: DispatchSemaphore?
     private var frameDone: DispatchSemaphore?
@@ -289,6 +293,14 @@ final class SessionController {
         } catch { log("file-transfer enable failed: \(ffiMessage(error))") }
         // The phone's own function buttons (投屏 …) — always armed, same reason.
         startConnectCenterLoop(s)
+        // Whole-device backup: the phone allows it over USB only, so its channel
+        // opens on USB sessions alone. Nothing else depends on it.
+        if device.transport == .usb {
+            do {
+                try s.enable_backup(Store.backupRoot, Store.backupHistory.joined(separator: "\n"))
+                startBackupLoop(s)
+            } catch { log("backup enable failed: \(ffiMessage(error))") }
+        }
         setSession(s)
         connGen += 1
         currentDevice = device
@@ -416,6 +428,11 @@ final class SessionController {
             s.stop_notify()
             done.wait()                 // block until the notify thread exits
             notifyDone = nil
+        }
+        if let s = session, let done = backupDone {
+            s.stop_backup()             // also closes the backup channel
+            done.wait()                 // block until the backup thread exits
+            backupDone = nil
         }
         if let s = session, let done = fileTransDone {
             s.stop_file_transfer()
@@ -841,6 +858,42 @@ final class SessionController {
         }
         t.name = "notify-loop"
         t.start()
+    }
+
+    /// Pump the phone backup app's events (mirror of the notify loop).
+    private func startBackupLoop(_ s: PcSession) {
+        let done = DispatchSemaphore(value: 0)
+        backupDone = done
+        let t = Thread { [weak self] in
+            while true {
+                let raw = s.next_backup_event().toString()
+                if raw.isEmpty { break }            // stopped or channel ended
+                guard let ev = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+                else { continue }
+                self?.emit { self?.onBackupEvent?(ev) }
+            }
+            done.signal()
+        }
+        t.name = "backup-loop"
+        t.start()
+    }
+
+    /// Ask the phone to open its 「备份至电脑」 page. Off both the main thread and
+    /// `queue` (the phone gets up to 3 s to report power saving). `done` gets
+    /// "opened", "power_save", or an error, on the main queue.
+    func openPhoneBackup(_ done: @escaping (Result<String, Error>) -> Void) {
+        guard let s = snapshotSession() else {
+            done(.failure(NSError(domain: "PcsuiteMirror", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: L("Not connected")])))
+            return
+        }
+        Thread.detachNewThread {
+            let r: Result<String, Error>
+            do { r = .success(try s.open_phone_backup().toString()) }
+            catch { r = .failure(NSError(domain: "PcsuiteMirror", code: 2,
+                                         userInfo: [NSLocalizedDescriptionKey: ffiMessage(error)])) }
+            DispatchQueue.main.async { done(r) }
+        }
     }
 
     // MARK: - Phone connection-center requests (its function buttons)

@@ -26,6 +26,9 @@ struct MenuContent: View {
         if let note = model.fileTransferNote {
             Text(note)           // transient file-transfer status
         }
+        if let note = model.backupNote {
+            Text(note)           // whole-device backup status
+        }
         // Connected, but the phone never connected back to the clipboard relay:
         // text still syncs over the control link, images don't, and nothing else
         // would say so.
@@ -175,6 +178,13 @@ struct MenuContent: View {
                 NSApp.activate(ignoringOtherApps: true)
             }
             Button(L("Send Files to Phone…")) { model.pushFiles(pickFilesToSend()) }
+            // The phone refuses whole-device backup over Wi-Fi; say so rather
+            // than hide the row.
+            if model.connectedOverUSB {
+                Button(L("Back Up Phone to This Mac…")) { model.openPhoneBackup() }
+            } else {
+                Button(L("Back Up Phone (USB only)")) {}.disabled(true)
+            }
         }
         Divider()
         Button(L("Disconnect")) { model.disconnect() }
