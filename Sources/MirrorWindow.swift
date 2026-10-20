@@ -4,9 +4,10 @@ import AVFoundation
 import Combine
 
 private let kCorner: CGFloat = 18      // screen + outer-frame corner
-private let kBar: CGFloat = 34         // title-bar height (taller → easier to grab + drag)
-private let kInset: CGFloat = 6        // frame margin around the screen (sides)
-private let kNav: CGFloat = 38         // bottom navigation-key bar height
+// The chrome's geometry, shared with the app windows (AppWindow.swift).
+let kBar: CGFloat = 34                 // title-bar height (taller → easier to grab + drag)
+let kInset: CGFloat = 6                // frame margin around the screen (sides)
+let kNav: CGFloat = 38                 // bottom navigation-key bar height
 private let kEdgeReveal: CGFloat = 84  // pointer distance from picture top/bottom that reveals the chrome
 
 /// Android `KeyEvent` codes for the on-screen navigation keys and the edit shortcuts.
@@ -47,9 +48,15 @@ final class AudioChromeModel: ObservableObject {
 /// The open-in-a-window button's state; its own model for the same reason.
 final class AppWindowChromeModel: ObservableObject {
     /// The app in front on the phone, when there is one to open in a window.
-    @Published var appName: String?
-    /// As many app windows are open as the phone drives, and this app has none.
+    @Published var current: AppModel.ForegroundApp?
+    /// Other apps seen in front this session, for the button's menu.
+    @Published var others: [AppModel.ForegroundApp] = []
+    /// As many app windows are open as the phone drives.
     @Published var atLimit = false
+    /// Packages that already have a window (opening one again just shows it).
+    @Published var open: Set<String> = []
+
+    func blocked(_ app: AppModel.ForegroundApp) -> Bool { atLimit && !open.contains(app.package) }
 }
 
 struct MirrorChromeView: View {
@@ -62,7 +69,7 @@ struct MirrorChromeView: View {
     let onZoom: () -> Void
     let onKey: (Int) -> Void
     let onToggleMute: () -> Void
-    let onOpenAppWindow: () -> Void
+    let onOpenAppWindow: (AppModel.ForegroundApp) -> Void
 
     var body: some View {
         let p = progress.pinned ? 1 : progress.p   // pinned → fully shown, ignore hover progress
@@ -82,15 +89,7 @@ struct MirrorChromeView: View {
                 TrafficLights(onClose: onClose, onMinimize: onMinimize, onZoom: onZoom)
                     .fixedSize()   // an NSViewRepresentable otherwise stretches over the whole bar
                 Spacer()
-                // The app in front on the phone, in a window of its own (独立窗口).
-                if let name = appWindow.appName {
-                    NavKey(symbol: "macwindow.badge.plus", action: onOpenAppWindow)
-                        .disabled(appWindow.atLimit)
-                        .opacity(appWindow.atLimit ? 0.4 : 1)
-                        .help(appWindow.atLimit
-                              ? String(format: L("At most %d app windows at a time"), AppModel.maxAppWindows)
-                              : String(format: L("Open “%@” in a New Window"), name))
-                }
+                appWindowButton
                 // Mute this Mac. Only meaningful while the phone is routing its audio
                 // here — otherwise the sound is coming out of the phone and there is
                 // nothing local to silence.
@@ -103,6 +102,47 @@ struct MirrorChromeView: View {
             .padding(.horizontal, 12)
         }
         .frame(height: kBar)
+    }
+
+    /// Open an app in a window of its own (独立窗口): a click opens the app in
+    /// front on the phone, the menu offers the others seen this session.
+    @ViewBuilder private var appWindowButton: some View {
+        let w = appWindow
+        if w.current != nil || !w.others.isEmpty {
+            Menu {
+                if let app = w.current {
+                    Button(String(format: L("Open “%@” in a New Window"), app.name)) { onOpenAppWindow(app) }
+                        .disabled(w.blocked(app))
+                }
+                let others = w.others.filter { $0.package != w.current?.package }
+                if !others.isEmpty {
+                    Section(L("Recently Used")) {
+                        ForEach(others, id: \.package) { app in
+                            Button(app.name) { onOpenAppWindow(app) }.disabled(w.blocked(app))
+                        }
+                    }
+                }
+                if w.atLimit {
+                    Text(String(format: L("At most %d app windows at a time"), AppModel.maxAppWindows))
+                }
+            } label: {
+                Image(systemName: "macwindow.badge.plus")
+                    .font(.system(size: 13, weight: .medium))
+            } primaryAction: {
+                if let app = w.current, !w.blocked(app) { onOpenAppWindow(app) }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.visible)      // the arrow opens the list; the icon opens the app in front
+            .fixedSize()
+            .frame(height: 26)
+            // A Menu with a primary action keeps the items it was first built with;
+            // a new identity whenever they change rebuilds it.
+            .id(([w.current?.package ?? ""] + w.others.map(\.package) + w.open.sorted() + ["\(w.atLimit)"])
+                .joined(separator: ","))
+            .opacity(w.current.map { w.blocked($0) } ?? true ? 0.5 : 1)
+            .help(w.current.map { String(format: L("Open “%@” in a New Window"), $0.name) }
+                  ?? L("Open an App in a New Window"))
+        }
     }
 
     private var navBar: some View {
@@ -1060,6 +1100,42 @@ extension MirrorInputView: NSTextInputClient {
 }
 
 /// Borderless window that can still become key (so mouse/keyboard reach the content).
+/// Which part of the frame a live resize grabbed. Decided once when the drag
+/// starts: re-deciding per event made a corner drag flip between following the
+/// width and following the height, so the window size jumped (flicker).
+enum ResizeGrip {
+    case horizontal, vertical, corner
+
+    init(grabbing w: NSWindow) {
+        let p = NSEvent.mouseLocation, f = w.frame, edge: CGFloat = 12
+        let onSide = abs(p.x - f.minX) < edge || abs(p.x - f.maxX) < edge
+        let onEnd = abs(p.y - f.minY) < edge || abs(p.y - f.maxY) < edge
+        self = onSide == onEnd ? .corner : (onSide ? .horizontal : .vertical)
+    }
+}
+
+/// The frame a resize of a chromed window (picture + title/nav bars) settles on:
+/// the picture keeps its aspect ratio. An edge drag follows that edge; a corner
+/// drag grows to whichever axis the pointer went further along.
+func chromedFrameSize(_ frameSize: NSSize, picture sz: CGSize, grip: ResizeGrip, window: NSWindow) -> NSSize {
+    guard sz.width > 0, sz.height > 0 else { return frameSize }
+    let aspect = sz.width / sz.height
+    let chromeW = 2 * kInset, chromeH = kBar + kNav
+    let fromW = (frameSize.width - chromeW) / aspect, fromH = frameSize.height - chromeH
+    var screenH: CGFloat
+    switch grip {
+    case .horizontal: screenH = fromW
+    case .vertical: screenH = fromH
+    case .corner: screenH = max(fromW, fromH)
+    }
+    screenH = max(screenH, window.minSize.height - chromeH, (window.minSize.width - chromeW) / aspect)
+    if let visible = window.screen?.visibleFrame {
+        screenH = min(screenH, visible.height - chromeH)
+    }
+    screenH = screenH.rounded()
+    return NSSize(width: (screenH * aspect).rounded() + chromeW, height: screenH + chromeH)
+}
+
 final class MirrorPanel: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -1108,6 +1184,8 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
     /// Whether the mirror window is currently open (used to decide whether to resume
     /// mirroring after an auto-reconnect, and whether to show the reconnect overlay).
     var isShowing: Bool { window != nil }
+    /// The picture's height in points, as last shown (app windows open to match).
+    var screenHeight: CGFloat { baseScreenH }
 
     func show(connect: Bool = true) {
         NSApp.setActivationPolicy(.regular)  // Dock icon + Cmd-Tab while the mirror is up
@@ -1148,9 +1226,7 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
             onZoom: { [weak self] in self?.toggleZoom() },
             onKey: { [weak self] code in self?.model.key(code) },
             onToggleMute: { [weak self] in self?.model.toggleAudioMuted() },
-            onOpenAppWindow: { [weak self] in
-                if let app = self?.model.foregroundApp { self?.model.openInWindow(app) }
-            }
+            onOpenAppWindow: { [weak self] app in self?.model.openInWindow(app) }
         ))
 
         let overlayHost = NSHostingView(rootView: MirrorOverlays(privacy: privacyOverlay, link: linkOverlay, stats: statsOverlay))
@@ -1216,12 +1292,14 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] on in self?.audioChrome.muted = on }
             .store(in: &bag)
-        model.$foregroundApp.combineLatest(model.$appWindows)
+        model.$foregroundApp.combineLatest(model.$recentApps, model.$appWindows)
             .receive(on: RunLoop.main)
-            .sink { [weak self] app, windows in
-                self?.appWindowChrome.appName = app?.name
-                let hasOne = windows.contains { $0.package == app?.package }
-                self?.appWindowChrome.atLimit = !hasOne && windows.count >= AppModel.maxAppWindows
+            .sink { [weak self] app, recent, windows in
+                guard let chrome = self?.appWindowChrome else { return }
+                chrome.current = app
+                chrome.others = recent
+                chrome.open = Set(windows.map(\.package))
+                chrome.atLimit = windows.count >= AppModel.maxAppWindows
             }
             .store(in: &bag)
         // Per-second HUD stats. A closure, not a @Published subscription: publishing
@@ -1327,41 +1405,16 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
         w.setFrameOrigin(f.origin)
     }
 
-    /// Which part of the frame the current live resize grabbed. Decided once when the
-    /// drag starts: re-deciding per event made a corner drag flip between following
-    /// the width and following the height, so the window size jumped (flicker).
-    private enum ResizeGrip { case horizontal, vertical, corner }
     private var resizeGrip: ResizeGrip = .corner
 
     func windowWillStartLiveResize(_ notification: Notification) {
-        guard let w = window else { return }
-        let p = NSEvent.mouseLocation, f = w.frame, edge: CGFloat = 12
-        let onSide = abs(p.x - f.minX) < edge || abs(p.x - f.maxX) < edge
-        let onEnd = abs(p.y - f.minY) < edge || abs(p.y - f.maxY) < edge
-        resizeGrip = onSide == onEnd ? .corner : (onSide ? .horizontal : .vertical)
+        if let w = window { resizeGrip = ResizeGrip(grabbing: w) }
     }
 
     /// Edge-drag resize: keep the phone's aspect ratio (the picture is sized from
-    /// `baseScreenH`, so a free-form size would crop it). An edge drag follows that
-    /// edge; a corner drag grows to whichever axis the pointer went further along.
+    /// `baseScreenH`, so a free-form size would crop it).
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        let sz = model.videoSize
-        guard sz.width > 0, sz.height > 0 else { return frameSize }
-        let aspect = sz.width / sz.height
-        let chromeW = 2 * kInset, chromeH = kBar + kNav
-        let fromW = (frameSize.width - chromeW) / aspect, fromH = frameSize.height - chromeH
-        var screenH: CGFloat
-        switch resizeGrip {
-        case .horizontal: screenH = fromW
-        case .vertical: screenH = fromH
-        case .corner: screenH = max(fromW, fromH)
-        }
-        screenH = max(screenH, sender.minSize.height - chromeH, (sender.minSize.width - chromeW) / aspect)
-        if let visible = sender.screen?.visibleFrame {
-            screenH = min(screenH, visible.height - chromeH)
-        }
-        screenH = screenH.rounded()
-        return NSSize(width: (screenH * aspect).rounded() + chromeW, height: screenH + chromeH)
+        chromedFrameSize(frameSize, picture: model.videoSize, grip: resizeGrip, window: sender)
     }
 
     /// Adopt the dragged size as the new picture size (only for user resizes —
@@ -1400,10 +1453,12 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
         model.imeCursorSink = nil
         model.imeActiveSink = nil
         model.mirrorStatsSink = nil
-        model.stopMirror()
+        model.mirrorWindowClosed()            // the stream stays if app windows need it
         window = nil; container = nil; video = nil
         chromePinned = false
         chromeProgress.pinned = false
-        NSApp.setActivationPolicy(.accessory) // back to menu-bar agent
+        if model.appWindows.isEmpty {
+            NSApp.setActivationPolicy(.accessory) // back to menu-bar agent
+        }
     }
 }

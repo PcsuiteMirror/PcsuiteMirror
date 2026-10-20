@@ -331,6 +331,20 @@
 "Open “%@” in a New Window" = "在新窗口打开「%@」";
 "At most %d app windows at a time" = "最多同时打开 %d 个应用窗口";
 "Couldn't open the app window: %@" = "无法打开应用窗口：%@";
+"Open an App in a New Window" = "在新窗口打开应用";
+"Recently Used" = "最近使用";
+"“%@” window closed" = "「%@」的独立窗口已关闭";
+"The app quit on the phone" = "应用已在手机上退出";
+"The app opened a privacy page, which can't be shown in a window" = "应用进入了隐私页面，无法在窗口中显示";
+"Picture-in-picture is on on the phone" = "手机正在使用画中画";
+"A floating window is open on the phone" = "手机上开着悬浮窗";
+"The phone is in split screen" = "手机正在分屏";
+"The phone is in a special mode" = "手机处于特殊模式，暂时不能打开窗口";
+"The phone is showing a privacy page" = "手机正在显示隐私安全页面";
+"Please continue on the phone" = "请在手机上继续操作";
+"The phone couldn't start the app in a window" = "手机无法在窗口中启动这个应用";
+"The phone interrupted the window" = "窗口被手机中断";
+"The phone couldn't create the window (code %d)" = "手机无法创建窗口（错误码 %d）";
 
 /* Whole-device backup */
 "Back Up Phone to This Mac…" = "整机备份到这台 Mac…";

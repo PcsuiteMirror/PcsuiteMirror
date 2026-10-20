@@ -222,6 +222,11 @@ enum Notifier {
         post(title: L("Connection failed"), body: message)
     }
 
+    /// The phone closed an app window, and said why.
+    static func postAppWindowClosed(app: String, reason: String) {
+        post(title: String(format: L("“%@” window closed"), app), body: reason)
+    }
+
     /// Post a local notification announcing a received SMS verify code.
     static func postCode(_ code: String) {
         post(title: L("Verification code"), body: String(format: L("%@ copied to clipboard"), code))

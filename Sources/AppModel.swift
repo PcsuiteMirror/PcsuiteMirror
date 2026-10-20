@@ -1136,7 +1136,16 @@ final class AppModel: ObservableObject {
         let name: String
     }
     @Published private(set) var foregroundApp: ForegroundApp?
+    /// Apps seen in front on the phone this session, latest first — the other
+    /// apps the window button offers (the phone has no app list of its own).
+    @Published private(set) var recentApps: [ForegroundApp] = []
     @Published private(set) var appWindows: [AppWindowController] = []
+    /// The mirror stream runs only for the app windows: its window was closed
+    /// while they were open, and they take their input through it.
+    @Published private(set) var streamForAppWindows = false
+    /// Why the phone closed a window, by window id, from its `BG_CAST` — told
+    /// once the window is gone.
+    private var appWindowCloseReasons: [String: String] = [:]
     /// A transient app-window status line for the menu.
     @Published private(set) var appWindowNote: String?
     /// The phone reports how many app windows it can drive
@@ -1146,19 +1155,82 @@ final class AppModel: ObservableObject {
     private var appWindowSeq = 0
 
     private func handleBgCast(_ msg: [String: Any]) {
-        // The main screen's foreground app. Our own app is in front while the
-        // phone shows its "mirroring" page — nothing to open there.
+        // The main screen's foreground app. Nothing to open while our own app is
+        // in front (the phone's "mirroring" page), on the home screen, or on a
+        // privacy page (the phone flags the home screen as one too).
         if let pkg = msg["appPackageName"] as? String, !pkg.isEmpty {
-            guard pkg != "com.vivo.pcsuite", (msg["isEnterPrivacyPage"] as? Bool) != true else {
+            guard !Self.notWindowable.contains(pkg), (msg["isEnterPrivacyPage"] as? Bool) != true else {
                 foregroundApp = nil
                 return
             }
             let name = (msg["appName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? pkg
-            foregroundApp = ForegroundApp(package: pkg, name: name)
+            let app = ForegroundApp(package: pkg, name: name)
+            if foregroundApp != app { log("[app window] in front on the phone: \(name) (\(pkg))") }
+            foregroundApp = app
+            recentApps.removeAll { $0.package == pkg }
+            recentApps.insert(app, at: 0)
+            if recentApps.count > 8 { recentApps.removeLast(recentApps.count - 8) }
+            return
+        }
+        // Window news: `{"subSessionIds":[winId], winId:{…}}`. The window itself
+        // closes when the phone ends its stream; this is only the reason why.
+        log("[app window] BG_CAST \(msg)")
+        for winId in msg["subSessionIds"] as? [String] ?? [] {
+            if let info = msg[winId] as? [String: Any], let reason = Self.closeReason(info) {
+                appWindowCloseReasons[winId] = reason
+            }
+        }
+    }
+
+    private static let notWindowable: Set<String> = ["com.vivo.pcsuite", "com.bbk.launcher2"]
+
+    /// What the phone's window news says about a window it is closing, if anything.
+    private static func closeReason(_ info: [String: Any]) -> String? {
+        let flag = { (k: String) in (info[k] as? Bool) == true }
+        if let code = info["errCode"] as? Int, code > 0 {
+            // ScreenAppController / SendBgCastInfo error codes.
+            switch code {
+            case 1: return L("Picture-in-picture is on on the phone")
+            case 2: return L("A floating window is open on the phone")
+            case 3: return L("The phone is in split screen")
+            case 4, 5: return L("The phone is in a special mode")
+            case 6: return L("The phone is showing a privacy page")
+            case 7: return L("Please continue on the phone")
+            case 11: return L("The phone couldn't start the app in a window")
+            case 12: return L("The phone interrupted the window")
+            default: return String(format: L("The phone couldn't create the window (code %d)"), code)
+            }
+        }
+        if flag("isEnterPrivacyPage") { return L("The app opened a privacy page, which can't be shown in a window") }
+        if flag("hasAppExit") || flag("hasAppKilled") || flag("hasNoAnyApp") || flag("hasAppUninstalled") {
+            return L("The app quit on the phone")
+        }
+        return nil
+    }
+
+    /// The mirror window went away. The stream ends with it, unless app windows
+    /// are open: they take their input through it, so it carries on unseen
+    /// until the last of them closes.
+    func mirrorWindowClosed() {
+        if mirroring, !appWindows.isEmpty {
+            streamForAppWindows = true
+            log("mirror window closed; stream kept for \(appWindows.count) app window(s)")
         } else {
-            // Window news (app exited, privacy page, errors); the window itself
-            // closes when the phone ends its stream.
-            log("[app window] BG_CAST \(msg)")
+            controller.stopMirror()
+        }
+    }
+
+    private func appWindowClosed(_ w: AppWindowController) {
+        appWindows.removeAll { $0 === w }
+        if let reason = appWindowCloseReasons.removeValue(forKey: w.winId) {
+            Notifier.postAppWindowClosed(app: w.title, reason: reason)
+        }
+        guard appWindows.isEmpty, !mirror.isShowing else { return }
+        NSApp.setActivationPolicy(.accessory)     // back to a menu-bar agent
+        if streamForAppWindows {
+            streamForAppWindows = false
+            controller.stopMirror()
+            log("last app window closed; background stream stopped")
         }
     }
 
@@ -1180,8 +1252,11 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             switch r {
             case .success(let handle):
-                let wc = AppWindowController(handle: handle, winId: winId, package: app.package, title: app.name)
-                wc.onClosed = { [weak self] c in self?.appWindows.removeAll { $0 === c } }
+                let wc = AppWindowController(handle: handle, winId: winId, package: app.package,
+                                             title: app.name, height: self.mirror.screenHeight,
+                                             aspect: self.videoSize == .zero ? nil : self.videoSize)
+                wc.onClosed = { [weak self] c in self?.appWindowClosed(c) }
+                wc.onDropFiles = { [weak self] urls in self?.pushFiles(urls) }
                 self.appWindows.append(wc)
                 wc.show()
             case .failure(let e):
@@ -1746,17 +1821,24 @@ final class AppModel: ObservableObject {
             log("audio-only stream → mirror window")
         }
         handOverAgentStream(to: "mirror window")
+        // A stream kept for the app windows is the window's again; showing the
+        // window doesn't restart it.
+        streamForAppWindows = false
         mirror.show()
     }
     /// Close the picture — or, with no window up, end an audio-only or agent
-    /// stream: the phone's own 「关闭投屏」 lands here too, and to the phone either
-    /// stream is a cast.
+    /// stream, or the app windows a background stream is kept for: the phone's
+    /// own 「关闭投屏」 lands here too, and to the phone each of them is a cast.
     func closeMirror() {
-        if audioOnly { stopAudioOnly() } else if agentStream { stopAgentStream() } else { mirror.close() }
+        if audioOnly { stopAudioOnly() }
+        else if agentStream { stopAgentStream() }
+        else if streamForAppWindows { closeAppWindows() }   // the last one stops the stream
+        else { mirror.close() }
     }
 
-    /// The mirror picture is on screen (as opposed to an audio-only or agent stream).
-    var pictureShowing: Bool { mirroring && !audioOnly && !agentStream }
+    /// The mirror picture is on screen (as opposed to an audio-only or agent
+    /// stream, or one kept running for app windows).
+    var pictureShowing: Bool { mirroring && !audioOnly && !agentStream && !streamForAppWindows }
 
     /// Encoder settings for an audio-only stream. The phone streams its audio
     /// only on an open mirror stream, so one is opened at the cheapest settings
@@ -1874,7 +1956,7 @@ final class AppModel: ObservableObject {
             if !mirroring { controller.startMirror(settings: agentSettings) }
             return true
         }
-        if mirror.isShowing || audioOnly {
+        if mirror.isShowing || audioOnly || streamForAppWindows {
             // A stream opened before MCP was switched on has no decoder yet.
             if picture, mirroring { controller.ensureGrabber() }
             return true
@@ -2007,6 +2089,7 @@ final class AppModel: ObservableObject {
                 self.activeDeviceId = nil
                 self.fileTransferNote = nil
                 self.backupNote = nil
+                self.recentApps = []
                 self.clipboardLink = .off
                 // The stream went with the session; an agent that wants the screen
                 // again opens a new one. Not resumed on reconnect, unlike the window.
@@ -2037,6 +2120,7 @@ final class AppModel: ObservableObject {
                 self.phoneInputFocused = nil
                 self.mirrorStatsSink?(0, 0)
                 self.foregroundApp = nil
+                self.streamForAppWindows = false
                 // App windows take their input through the mirror's channel.
                 self.closeAppWindows()
             }
@@ -2089,6 +2173,8 @@ final class AppModel: ObservableObject {
                 self.controller.replyConnectCenter(name, msgId, 0, "")
             case "closeVivoScreen":
                 log("手机关闭投屏")
+                // All of it: the app windows would otherwise keep the stream.
+                self.closeAppWindows()
                 self.closeMirror()
                 self.controller.replyConnectCenter(name, msgId, 0, "")
             default:

@@ -305,6 +305,20 @@
 "Open “%@” in a New Window" = "Open “%@” in a New Window";
 "At most %d app windows at a time" = "At most %d app windows at a time";
 "Couldn't open the app window: %@" = "Couldn't open the app window: %@";
+"Open an App in a New Window" = "Open an App in a New Window";
+"Recently Used" = "Recently Used";
+"“%@” window closed" = "“%@” window closed";
+"The app quit on the phone" = "The app quit on the phone";
+"The app opened a privacy page, which can't be shown in a window" = "The app opened a privacy page, which can't be shown in a window";
+"Picture-in-picture is on on the phone" = "Picture-in-picture is on on the phone";
+"A floating window is open on the phone" = "A floating window is open on the phone";
+"The phone is in split screen" = "The phone is in split screen";
+"The phone is in a special mode" = "The phone is in a special mode";
+"The phone is showing a privacy page" = "The phone is showing a privacy page";
+"Please continue on the phone" = "Please continue on the phone";
+"The phone couldn't start the app in a window" = "The phone couldn't start the app in a window";
+"The phone interrupted the window" = "The phone interrupted the window";
+"The phone couldn't create the window (code %d)" = "The phone couldn't create the window (code %d)";
 
 /* Whole-device backup */
 "Back Up Phone to This Mac…" = "Back Up Phone to This Mac…";
