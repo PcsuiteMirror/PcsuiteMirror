@@ -50,35 +50,43 @@ enum ADB {
         _ = reads.wait(timeout: .now() + 2)
         let stdout = String(decoding: outBox.data, as: UTF8.self)
         guard p.terminationStatus == 0 else {
-            let msg = String(decoding: errBox.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw MCPToolError("adb \(args.joined(separator: " ")) failed: \(msg.isEmpty ? stdout : msg)")
+            // Both streams: device-side tools disagree on which one gets the reason
+            // (monkey prints "No activities found" to stdout, its debug noise to stderr).
+            let msg = [stdout, String(decoding: errBox.data, as: UTF8.self)]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            throw MCPToolError("adb \(args.joined(separator: " ")) failed: \(msg)")
         }
         return stdout
     }
 
-    /// The one phone adb sees. Like the USB connect, this can't tell two phones
-    /// apart, so with more than one it refuses rather than guess.
-    static func serial() throws -> String {
-        let lines = try run(["devices"], timeout: 10).split(separator: "\n").dropFirst()
-        let ready = lines.compactMap { line -> String? in
+    /// A phone adb can talk to (state `device`: attached and authorized).
+    struct Device {
+        let serial: String
+        /// `product:` from `adb devices -l` — the same name the phone reports to
+        /// the session (`PhoneInfo.product`, e.g. PD2505), which is how a cable
+        /// is matched to a Wi-Fi session.
+        let product: String
+    }
+
+    static func devices() throws -> [Device] {
+        try run(["devices", "-l"], timeout: 10).split(separator: "\n").dropFirst().compactMap { line in
             let f = line.split(whereSeparator: { $0 == "\t" || $0 == " " })
-            return f.count >= 2 && f[1] == "device" ? String(f[0]) : nil
-        }
-        switch ready.count {
-        case 1: return ready[0]
-        case 0: throw MCPToolError("adb sees no authorized phone on USB.")
-        default: throw MCPToolError("adb sees \(ready.count) phones; unplug the others so the tools know which one to use.")
+            guard f.count >= 2, f[1] == "device" else { return nil }
+            let product = f.first { $0.hasPrefix("product:") }.map { String($0.dropFirst("product:".count)) } ?? ""
+            return Device(serial: String(f[0]), product: product)
         }
     }
 
     /// `adb -s <serial> shell <args…>`. Arguments are joined by the device shell,
     /// so callers pass only values they have validated.
-    static func shell(_ args: [String], timeout: TimeInterval = 20) throws -> String {
-        try run(["-s", try serial(), "shell"] + args, timeout: timeout)
+    static func shell(_ serial: String, _ args: [String], timeout: TimeInterval = 20) throws -> String {
+        try run(["-s", serial, "shell"] + args, timeout: timeout)
     }
 
-    static func execOut(_ args: [String], timeout: TimeInterval = 20) throws -> String {
-        try run(["-s", try serial(), "exec-out"] + args, timeout: timeout)
+    static func execOut(_ serial: String, _ args: [String], timeout: TimeInterval = 20) throws -> String {
+        try run(["-s", serial, "exec-out"] + args, timeout: timeout)
     }
 
     /// One pipe's output, filled on a reader thread and read after the group waits.

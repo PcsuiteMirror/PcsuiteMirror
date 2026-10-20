@@ -66,11 +66,30 @@ final class MCPPhone {
         }
     }
 
-    /// The adb tools need the cable: over Wi-Fi there is no adb to the phone.
-    func requireUSB(_ tool: String) throws {
-        guard let d = try connectedDevice() else { throw Self.notConnected }
-        guard d.transport == .usb else {
-            throw MCPToolError("\(tool) needs the phone on USB (it uses adb), and it is connected over Wi-Fi. Work from screenshots instead, or ask the user to plug in the cable.")
+    /// The adb serial of the connected phone, for the adb tools. On a USB session
+    /// that is the phone on the cable. On a Wi-Fi session it works too when the
+    /// phone happens to be plugged in as well (charging, say) — but only a
+    /// device of the session phone's own model counts, so a different phone or
+    /// tablet on the cable is never driven by mistake.
+    func adbSerial(_ tool: String) throws -> String {
+        guard let session = try connectedDevice() else { throw Self.notConnected }
+        let product = try onMain { $0.deviceInfo?.product } ?? ""
+        var ready = try ADB.devices()
+        if session.transport == .lan {
+            guard !product.isEmpty else {
+                throw MCPToolError("\(tool) can't tell yet which phone is on the cable; try again in a moment.")
+            }
+            ready = ready.filter { $0.product.caseInsensitiveCompare(product) == .orderedSame }
+        }
+        switch ready.count {
+        case 1:
+            return ready[0].serial
+        case 0:
+            throw MCPToolError(session.transport == .usb
+                ? "adb sees no authorized phone on USB. Ask the user to allow USB debugging on the phone."
+                : "\(tool) uses adb, which needs the phone plugged in by USB with USB debugging allowed; it is connected over Wi-Fi only. Work from read_screen instead, or ask the user to plug in the cable.")
+        default:
+            throw MCPToolError("adb sees \(ready.count) phones that could be this one; unplug the others so \(tool) knows which to use.")
         }
     }
 

@@ -14,7 +14,7 @@ extension MCPTools {
     }
 
     /// The `read_after` argument every action tool takes.
-    private static let readAfterSchema = MCPSchema.boolean(
+    static let readAfterSchema = MCPSchema.boolean(
         "Also return the screen's text once it settles after the action (default true; false when chaining quick actions)",
         default: true)
 
@@ -22,7 +22,7 @@ extension MCPTools {
     /// observation the model would otherwise spend a whole turn asking for.
     /// Skipped with read_after false. A failed read doesn't fail the action,
     /// which has happened.
-    private static func afterAction(_ phone: MCPPhone, _ args: MCPArgs, _ done: String) throws -> MCPToolResult {
+    static func afterAction(_ phone: MCPPhone, _ args: MCPArgs, _ done: String) throws -> MCPToolResult {
         guard try args.bool("read_after", default: true) else { return MCPToolResult(text: done) }
         do {
             return MCPToolResult(text: done + "\n\n" + (try phone.screenListing(phone.settledFrame())))

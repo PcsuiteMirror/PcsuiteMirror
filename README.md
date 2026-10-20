@@ -67,8 +67,11 @@ token kept in the keychain; the tab shows a ready-to-paste `claude mcp add` line
   default).
 - **Device** — `get_state`, `connect`, `list_notifications` (with the latest SMS
   code).
-- **USB only (adb)** — `ui_tree` (on-screen elements with tap positions),
-  `launch_app`, `list_apps`.
+- **adb** — `ui_tree` (on-screen elements with tap positions, icon-only
+  buttons included), `launch_app`, `list_apps`. They need adb to see the phone
+  (a USB cable with USB debugging allowed); the session itself can stay on
+  Wi-Fi. Only a device of the connected phone's own model is used, so another
+  phone or tablet on the cable is never driven by mistake.
 
 The server lives in the app rather than in a separate process because the phone
 allows one control session at a time — a second client would knock the app off.

@@ -23,15 +23,15 @@ enum MCPTools {
     cheaper than an image. Use screenshot only for what text can't show (icon-only buttons, pictures, which tab or \
     switch is on). Both use the same coordinates: pixel positions in the screenshot image, which tap, long_press and \
     swipe take; the phone maps them onto its own display. tap_text taps a piece of text in one step and waits for it \
-    to appear. tap, tap_text, swipe, long_press, press_key and type_text return the screen's text once it settles after \
+    to appear. tap, tap_text, swipe, long_press, press_key, type_text and launch_app return the screen's text once it settles after \
     the action, so there is usually no need to read the screen again; pass read_after false when chaining quick actions. \
     To scroll down a list, swipe upward (from a larger y to a smaller y). press_key covers back, home, recents and other \
     keys; type_text types into the focused text field, so tap the field first. \
     With no mirror window open, the screen tools start a background screen stream (the phone shows it is being cast); \
     it stops on its own 60 seconds after the last screen tool. A locked phone sends no picture: ask the user to unlock it. \
-    USB only: ui_tree lists the on-screen elements with their text and tap positions in the same screenshot coordinates — \
-    prefer it to estimating positions from the image when the phone is on USB; launch_app starts an app by package name, \
-    and list_apps finds package names. \
+    With the phone on a USB cable (get_state says so; the session itself may be on Wi-Fi): ui_tree lists the on-screen \
+    elements, icon-only buttons included, with tap positions in the same coordinates — use it when read_screen can't \
+    see what to tap; launch_app starts an app by package name, and list_apps finds package names. \
     Files: list_files browses the phone (paths like /storage/emulated/0/DCIM/Camera/IMG_1.jpg; "/" is the storage root), \
     download_files copies phone files to this Mac, upload_files copies files from this Mac to the phone. rename_file and \
     delete_files exist only while the user allows them in PcsuiteMirror › Settings › Agent. \
@@ -50,6 +50,8 @@ enum MCPTools {
             inputSchema: MCPSchema.object([:]),
             tier: .read
         ) { ctx, _ in
+            // Asked here, off the main thread: it runs adb.
+            let adbReady = (try? phone.adbSerial("adb tools")) != nil
             let lines = try phone.onMain { app -> [String] in
                 var lines: [String] = []
                 var connected: DeviceRef?
@@ -92,9 +94,9 @@ enum MCPTools {
                         lines.append(focused ? "The phone last reported a focused text field (check the screenshot)."
                                              : "The phone last reported no focused text field.")
                     }
-                    lines.append(connected?.transport == .usb
-                                 ? "USB tools (ui_tree, launch_app, list_apps): available."
-                                 : "USB tools (ui_tree, launch_app, list_apps): need the phone on USB.")
+                    lines.append(adbReady
+                                 ? "adb tools (ui_tree, launch_app, list_apps): available — the phone is on a USB cable."
+                                 : "adb tools (ui_tree, launch_app, list_apps): need the phone plugged in by USB with USB debugging allowed.")
                 }
                 lines.append(ctx.fileChangesAllowed ? "rename_file / delete_files: allowed by the user."
                                                     : "rename_file / delete_files: turned off by the user.")
