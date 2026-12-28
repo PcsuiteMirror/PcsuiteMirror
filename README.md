@@ -1,5 +1,7 @@
 # PcsuiteMirror
 
+English | [简体中文](README_zh.md)
+
 A native macOS menu-bar app for mirroring and controlling your vivo / iQOO phone
 over USB, Wi-Fi, or Tailscale.
 
