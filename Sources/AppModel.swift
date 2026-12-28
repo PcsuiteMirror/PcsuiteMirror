@@ -149,6 +149,10 @@ final class AppModel: ObservableObject {
     // reported, so the menu can offer them for a one-click Wi-Fi connect.
     /// Account mode with a signed-in account — the menu shows the section.
     @Published private(set) var cloudAccountActive = false
+    /// Set when any cloud API (connection centre or cloud transfer) rejects the
+    /// stored token. Drives the menu reminder and triggers one banner; cleared
+    /// only when the account changes (re-sign-in, sign-out, or serverless mode).
+    @Published private(set) var cloudAuthExpired = false
     /// Serverless mode — the menu offers the manual ways in (QR / USB / typed IP).
     @Published private(set) var serverlessMode = Store.connectionMode == .serverless
     /// The phones, as of the last refresh. Empty while signed out.
@@ -297,6 +301,12 @@ final class AppModel: ObservableObject {
         NotificationCenter.default.addObserver(
             forName: .vivoAccountDidChange, object: nil, queue: .main
         ) { [weak self] _ in self?.syncCloudPhoneWatch() }
+        NotificationCenter.default.addObserver(
+            forName: .vivoAuthDidExpire, object: nil, queue: .main
+        ) { [weak self] _ in self?.markCloudAuthExpired(reason: "account action") }
+        NotificationCenter.default.addObserver(
+            forName: .vivoReloginRequested, object: nil, queue: .main
+        ) { [weak self] _ in self?.reloginVivoAccount() }
         syncCloudPhoneWatch()
         // Quitting (the menu, an update relaunch, logout) with a phone connected:
         // end the session the way Disconnect does. A session the phone never hears
@@ -478,6 +488,7 @@ final class AppModel: ObservableObject {
         cloudRefreshTimer = nil
         serverlessMode = Store.connectionMode == .serverless
         cloudAccountActive = active
+        if cloudAuthExpired { cloudAuthExpired = false }
         guard active else {
             if !cloudPhones.isEmpty { cloudPhones = [] }
             syncPresenceHold()   // signed out → drop any hold
@@ -495,6 +506,46 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Record that the stored vivo account token was rejected by the server.
+    /// Surfaces a persistent reminder in the menu and posts one notification banner
+    /// (subsequent polling failures stay quiet until the user signs in again).
+    func markCloudAuthExpired(reason: String) {
+        guard cloudAccountActive else { return }
+        guard !cloudAuthExpired else { return }
+        cloudAuthExpired = true
+        log("vivo account auth expired: \(reason)")
+        Notifier.postVivoAuthExpired()
+    }
+
+    /// Open the native QR sign-in window directly (from the menu reminder or the
+    /// expiry notification banner).
+    func reloginVivoAccount() {
+        VivoLoginWindowController.shared.show { [weak self] r in
+            self?.completeVivoRelogin(r)
+        }
+    }
+
+    private func completeVivoRelogin(_ r: VivoLogin.Result) {
+        VivoAccount.save(openID: r.openID, token: r.token)
+        if Store.openID != r.openID { Store.openID = r.openID }
+        let derived = pcsuite_cloud_clip_pc_id().toString()
+        if !derived.isEmpty && Store.clipPcId != derived { Store.clipPcId = derived }
+        applyAccountToCore()
+        cloudAuthExpired = false
+        NotificationCenter.default.post(name: .vivoAccountDidChange, object: nil)
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                _ = try pcsuite_cloud_register().toString()
+                DispatchQueue.main.async {
+                    Store.vivoRegistered = true
+                    NotificationCenter.default.post(name: .vivoAccountDidChange, object: nil)
+                }
+            } catch {
+                log("re-register after relogin failed: \(ffiMessage(error))")
+            }
+        }
+    }
+
     /// Fetch `/device/list` off the main thread and publish the phones — but only
     /// when something the menu shows (id, name, address) actually changed:
     /// publishing rebuilds the dropdown, which closes any submenu the pointer is
@@ -504,6 +555,7 @@ final class AppModel: ObservableObject {
         cloudRefreshInFlight = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var phones: [CloudDevice]?
+            var authErr: String?
             do {
                 // At launch this can run before the app delegate has handed the
                 // core its mode + account (the model is built when the scene is);
@@ -512,11 +564,17 @@ final class AppModel: ObservableObject {
                 let raw = try pcsuite_cloud_devices().toString()
                 phones = raw.components(separatedBy: "\n").compactMap(CloudDevice.parse).filter(\.isPhone)
             } catch {
-                log("account phone list: \(ffiMessage(error))")
+                let msg = ffiMessage(error)
+                log("account phone list: \(msg)")
+                if VivoLogin.isAuthError(msg) { authErr = msg }
             }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.cloudRefreshInFlight = false
+                if let authErr {
+                    self.markCloudAuthExpired(reason: authErr)
+                    return
+                }
                 guard self.cloudAccountActive, let phones else { return }
                 let key = { (p: CloudDevice) in [p.id, p.name, p.ip] }
                 let changed = phones.map(key) != self.cloudPhones.map(key)
@@ -1024,6 +1082,7 @@ final class AppModel: ObservableObject {
         // built; drop the window so the next open reads the fresh values.
         PreferencesWindowController.shared.discard()
         QRPairingWindowController.shared.close()
+        VivoLoginWindowController.shared.close()
         // Re-read every published value. Each didSet writes the default back
         // to the store, which is fine, and none applies live — nothing is connected.
         autoReconnect = Store.autoReconnect
@@ -2221,6 +2280,8 @@ final class AppModel: ObservableObject {
                 Notifier.postFileReceiveFailed(error)
             case "cancelled":
                 self.noteFileTransfer(L("Transfer cancelled by phone"))
+            case "auth_expired":
+                self.markCloudAuthExpired(reason: error.isEmpty ? "cloud transfer token expired" : error)
             default:
                 break
             }

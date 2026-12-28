@@ -285,6 +285,20 @@ enum Notifier {
     static func postFileSendFailed(_ error: String) {
         post(title: L("Send failed"), body: error)
     }
+
+    private static let authExpiredKey = "vivoAuthExpired"
+
+    /// One-shot banner when the vivo account token expires or is rejected. Clicking
+    /// it opens the QR sign-in window directly (see `AppDelegate`).
+    static func postVivoAuthExpired() {
+        post(title: L("vivo account expired"),
+             body: L("Click to sign in again by QR code."),
+             userInfo: [authExpiredKey: true])
+    }
+
+    static func isVivoAuthExpired(_ userInfo: [AnyHashable: Any]) -> Bool {
+        (userInfo[authExpiredKey] as? Bool) == true
+    }
 }
 
 /// NSOpenPanel for picking files to push to the phone (regular files only;

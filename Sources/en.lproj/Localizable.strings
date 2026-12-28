@@ -344,3 +344,24 @@
 "Restore cancelled" = "Restore cancelled";
 "Restore: checking for duplicates…" = "Restore: checking for duplicates…";
 "Restore: cancelling…" = "Restore: cancelling…";
+
+/* vivo account QR sign-in & expiry */
+"Couldn't extract the QR code automatically. You can retry or switch to web login." = "Couldn't extract the QR code automatically. You can retry or switch to web login.";
+"Couldn't load the QR code." = "Couldn't load the QR code.";
+"Back to QR code" = "Back to QR code";
+"Use web login" = "Use web login";
+"Sign in to vivo account" = "Sign in to vivo account";
+"On your phone, open Settings → vivo account and scan this code." = "On your phone, open Settings → vivo account and scan this code.";
+"Loading QR code…" = "Loading QR code…";
+"Scanned — confirm on your phone" = "Scanned — confirm on your phone";
+"QR code expired" = "QR code expired";
+"Retry" = "Retry";
+"Waiting for scan…" = "Waiting for scan…";
+"Scan with another account" = "Scan with another account";
+"Session expired — sign in again to keep cloud transfer and account sync working." = "Session expired — sign in again to keep cloud transfer and account sync working.";
+"Sign in again…" = "Sign in again…";
+"Shows a QR code to scan with your phone." = "Shows a QR code to scan with your phone.";
+"vivo account expired" = "vivo account expired";
+"Click to sign in again by QR code." = "Click to sign in again by QR code.";
+"vivo account expired — Sign in again…" = "vivo account expired — Sign in again…";
+"Sign in again to refresh phones." = "Sign in again to refresh phones.";

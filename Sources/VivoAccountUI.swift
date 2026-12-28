@@ -5,8 +5,9 @@ import WebKit
 // MARK: - Sign-in
 
 /// The vendor's own login page, which is what the official desktop client embeds
-/// too. It opens on the QR tab: the phone scans the code and the page completes
-/// the sign-in — no password is ever typed into (or seen by) this app.
+/// too. We load it in a hidden `WKWebView`, auto-switch it to the QR tab, and
+/// surface the QR code + scan status in a native SwiftUI view (with a button to
+/// reveal the full web page if needed). No password is ever seen by this app.
 ///
 /// On success the page navigates to `redirectURL` and puts the credentials in a
 /// single hidden input, `&`-separated, in this fixed order:
@@ -23,6 +24,9 @@ enum VivoLogin {
     /// Where the page lands once the account is authenticated.
     static let redirectURL = "https://psuite.vivo.com.cn/vbusiness/account/cookie/getHtml"
 
+    /// JS message handler name bridging QR state from the hidden page into Swift.
+    static let messageHandlerName = "vivoQR"
+
     /// Credentials scraped from the landing page.
     struct Result {
         var openID: String
@@ -38,11 +42,256 @@ enum VivoLogin {
         guard !openID.isEmpty, !token.isEmpty else { return nil }
         return Result(openID: openID, token: token)
     }
+
+    /// Whether a cloud-side error string indicates the vivo account token was
+    /// rejected or expired and the user must sign in again.
+    static func isAuthError(_ message: String) -> Bool {
+        let low = message.lowercased()
+        return low.contains("sign in again")
+            || low.contains("(code 1002)")
+            || low.contains("(code 1015)")
+            || low.contains("http 401")
+            || low.contains("http 403")
+            || low.contains("token (401)")
+            || low.contains("token (403)")
+    }
+
+    /// Injected into `passport.vivo.com.cn`: switches the login card to QR mode
+    /// once, then reports QR value / scan status / expiry back to Swift.
+    ///
+    /// Reads the Vue component state (`scanBox.__vue__`) first so we get the raw
+    /// `scanCodeNum` string and can render a crisp CoreImage QR locally; falls
+    /// back to reading the rendered `<canvas>` and DOM visibility if Vue
+    /// internals ever change.
+    static let extractorScript = """
+    (function() {
+      if (window.__pcsuiteQrBridge) return;
+      window.__pcsuiteQrBridge = true;
+      var switched = false;
+      var lastPayload = '';
+
+      function post(obj) {
+        var s = JSON.stringify(obj);
+        if (s === lastPayload) return;
+        lastPayload = s;
+        try {
+          window.webkit.messageHandlers.\(messageHandlerName).postMessage(obj);
+        } catch (e) {}
+      }
+
+      function isVisible(el) {
+        if (!el) return false;
+        var st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+        var r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      }
+
+      function findScanVm(scanBox) {
+        if (!scanBox) return null;
+        if (scanBox.__vue__) return scanBox.__vue__;
+        var p = scanBox.parentElement;
+        while (p) {
+          if (p.__vue__ && p.__vue__.$refs && p.__vue__.$refs.scanBox) {
+            return p.__vue__.$refs.scanBox;
+          }
+          p = p.parentElement;
+        }
+        return null;
+      }
+
+      function tick() {
+        if (location.hostname.indexOf('psuite.') !== -1) return;
+
+        var scanBox = document.querySelector('.login-scan-box');
+        if (!scanBox) {
+          if (!switched) {
+            var sw = document.querySelector('.login-switch');
+            if (sw) {
+              switched = true;
+              sw.click();
+            }
+          }
+          return;
+        }
+
+        var vm = findScanVm(scanBox);
+        if (vm) {
+          if (vm.needRefresh) {
+            post({ state: 'expired' });
+            return;
+          }
+          if (vm.scanSuccess) {
+            var nick = (vm.scanUser && vm.scanUser.nickName) ? String(vm.scanUser.nickName) : '';
+            post({ state: 'scanned', nickName: nick });
+            return;
+          }
+          if (vm.errTip) {
+            post({ state: 'error', message: String(vm.errTip) });
+            return;
+          }
+          if (vm.qrVal) {
+            post({ state: 'ready', qrText: String(vm.qrVal) });
+            return;
+          }
+        }
+
+        // DOM fallback if Vue internals change in a future update.
+        var errArea = scanBox.querySelector('.error-area-new');
+        if (isVisible(errArea)) {
+          post({ state: 'expired' });
+          return;
+        }
+        var scanName = scanBox.querySelector('.scan-name');
+        if (isVisible(scanName)) {
+          post({ state: 'scanned', nickName: (scanName.textContent || '').trim() });
+          return;
+        }
+        var canvas = scanBox.querySelector('.scan-code canvas') || scanBox.querySelector('canvas');
+        if (canvas && canvas.width >= 64 && canvas.height >= 64) {
+          try {
+            var dataUrl = canvas.toDataURL('image/png');
+            if (dataUrl && dataUrl.length > 200) {
+              post({ state: 'ready', dataUrl: dataUrl });
+              return;
+            }
+          } catch (e) {}
+        }
+      }
+
+      window.__pcsuiteRefreshQR = function() {
+        lastPayload = '';
+        var scanBox = document.querySelector('.login-scan-box');
+        var vm = findScanVm(scanBox);
+        if (vm && typeof vm.reInit === 'function') {
+          vm.reInit(1);
+          return true;
+        }
+        var btn = document.querySelector('.login-scan-box .error-area-new .os-pc-btn')
+               || document.querySelector('.login-scan-box .scan-back span');
+        if (btn) {
+          btn.click();
+          return true;
+        }
+        return false;
+      };
+
+      setInterval(tick, 400);
+      tick();
+    })();
+    """
 }
 
-/// `WKWebView` wrapper that watches for the post-login redirect and reads the
-/// credentials out of the landing page.
+/// Extracted QR login state mirrored into native SwiftUI.
+enum VivoLoginQRState: Equatable {
+    case loading
+    case ready(qrText: String?, pngData: Data?)
+    case scanned(nickName: String)
+    case expired
+    case failed(String)
+
+    /// Render the QR code as an `NSImage` — preferring CoreImage from the raw
+    /// `scanCodeNum` string for crisp Retina output, falling back to the canvas PNG.
+    var renderedImage: NSImage? {
+        guard case .ready(let text, let png) = self else { return nil }
+        if let text, !text.isEmpty, let img = qrImage(from: text, px: 480) {
+            return img
+        }
+        if let png, let img = NSImage(data: png) {
+            return img
+        }
+        return nil
+    }
+}
+
+/// Bridges a live `WKWebView` with `VivoLoginView` so the native QR card and the
+/// fallback web view share one page session without reloading on toggle.
+@MainActor
+final class VivoLoginBridge: ObservableObject {
+    @Published var qrState: VivoLoginQRState = .loading
+    @Published var webError: String?
+
+    fileprivate weak var webView: WKWebView?
+    private var loadTimeout: Timer?
+    /// If the QR still hasn't appeared after this long, surface a fallback prompt
+    /// so the user isn't stuck on a spinner if vivo changes the page or shows a check.
+    private let extractTimeoutSeconds: TimeInterval = 15
+
+    func startTimeout() {
+        cancelTimeout()
+        loadTimeout = Timer.scheduledTimer(withTimeInterval: extractTimeoutSeconds, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, case .loading = self.qrState else { return }
+                self.qrState = .failed(L("Couldn't extract the QR code automatically. You can retry or switch to web login."))
+            }
+        }
+    }
+
+    func cancelTimeout() {
+        loadTimeout?.invalidate()
+        loadTimeout = nil
+    }
+
+    func update(_ next: VivoLoginQRState) {
+        if next != .loading { cancelTimeout() }
+        if qrState != next {
+            qrState = next
+            switch next {
+            case .loading: break
+            case .ready(let t, let png):
+                log("vivo login QR: ready (\(t != nil ? "text" : "canvas \(png?.count ?? 0)B"))")
+            case .scanned(let nick):
+                log("vivo login QR: scanned (\(nick.isEmpty ? "unnamed" : nick))")
+            case .expired:
+                log("vivo login QR: expired")
+            case .failed(let msg):
+                log("vivo login QR: failed — \(msg)")
+            }
+        }
+    }
+
+    /// Ask the page to mint a fresh QR code; if the scan component isn't mounted
+    /// yet, reload the login URL from scratch.
+    func refreshQR() {
+        webError = nil
+        qrState = .loading
+        startTimeout()
+        guard let webView else { return }
+        webView.evaluateJavaScript("window.__pcsuiteRefreshQR ? window.__pcsuiteRefreshQR() : false") { [weak self] val, _ in
+            let handled = (val as? Bool) ?? false
+            if !handled {
+                Task { @MainActor [weak self] in self?.reloadPage() }
+            }
+        }
+    }
+
+    func reloadPage() {
+        webError = nil
+        qrState = .loading
+        startTimeout()
+        guard let webView, let url = URL(string: VivoLogin.loginURL) else { return }
+        webView.load(URLRequest(url: url))
+    }
+
+    deinit {
+        loadTimeout?.invalidate()
+    }
+}
+
+/// Avoids the strong retain cycle `WKUserContentController.add(_:name:)` creates.
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+/// `WKWebView` wrapper that runs vivo's login page, extracts the QR code + scan
+/// state for the native UI, and reads the credentials off the landing page.
 struct VivoLoginWebView: NSViewRepresentable {
+    let bridge: VivoLoginBridge
     var onResult: (VivoLogin.Result) -> Void
     var onFailure: (String) -> Void
 
@@ -53,8 +302,19 @@ struct VivoLoginWebView: NSViewRepresentable {
         // no cookie survives to auto-log-in the next attempt.
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        let web = WKWebView(frame: .zero, configuration: config)
+        let ucc = WKUserContentController()
+        ucc.add(WeakScriptMessageHandler(context.coordinator), name: VivoLogin.messageHandlerName)
+        ucc.addUserScript(WKUserScript(
+            source: VivoLogin.extractorScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        ))
+        config.userContentController = ucc
+
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 620), configuration: config)
         web.navigationDelegate = context.coordinator
+        bridge.webView = web
+        bridge.startTimeout()
         if let url = URL(string: VivoLogin.loginURL) {
             web.load(URLRequest(url: url))
         }
@@ -63,12 +323,54 @@ struct VivoLoginWebView: NSViewRepresentable {
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.stopLoading()
+        nsView.navigationDelegate = nil
+        nsView.configuration.userContentController.removeScriptMessageHandler(forName: VivoLogin.messageHandlerName)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         private let parent: VivoLoginWebView
         /// The landing page is reached once; don't scrape it repeatedly.
         private var finished = false
 
         init(_ parent: VivoLoginWebView) { self.parent = parent }
+
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard message.name == VivoLogin.messageHandlerName,
+                  let dict = message.body as? [String: Any],
+                  let state = dict["state"] as? String else { return }
+
+            let next: VivoLoginQRState
+            switch state {
+            case "ready":
+                let text = dict["qrText"] as? String
+                let png = (dict["dataUrl"] as? String).flatMap(Self.decodeDataURL)
+                guard (text?.isEmpty == false) || png != nil else { return }
+                next = .ready(qrText: text, pngData: png)
+            case "scanned":
+                let nick = (dict["nickName"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                next = .scanned(nickName: nick)
+            case "expired":
+                next = .expired
+            case "error":
+                let msg = (dict["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                next = .failed(msg.isEmpty ? L("Couldn't load the QR code.") : msg)
+            default:
+                return
+            }
+
+            Task { @MainActor [bridge = parent.bridge] in
+                bridge.update(next)
+            }
+        }
+
+        private static func decodeDataURL(_ url: String) -> Data? {
+            guard let comma = url.firstIndex(of: ",") else { return nil }
+            let b64 = String(url[url.index(after: comma)...])
+            return Data(base64Encoded: b64)
+        }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard !finished,
@@ -88,45 +390,258 @@ struct VivoLoginWebView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            parent.onFailure(error.localizedDescription)
+            handleLoadError(error)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            parent.onFailure(error.localizedDescription)
+            handleLoadError(error)
+        }
+
+        private func handleLoadError(_ error: Error) {
+            // Redirects and SPA hash changes cancel the previous navigation (-999);
+            // those are normal and must not overwrite the QR card with an error.
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+            let msg = error.localizedDescription
+            Task { @MainActor [bridge = parent.bridge] in
+                bridge.webError = msg
+                if case .loading = bridge.qrState {
+                    bridge.update(.failed(msg))
+                }
+            }
+            parent.onFailure(msg)
         }
     }
 }
 
-/// Sheet-sized host for the login page.
+/// Compact native QR sign-in host backed by a hidden `WKWebView`, with a one-click
+/// toggle to reveal the full vivo web page (e.g. for password/SMS login or captcha).
 struct VivoLoginView: View {
     var onResult: (VivoLogin.Result) -> Void
     var onCancel: () -> Void
-    @State private var error: String?
+    @StateObject private var bridge = VivoLoginBridge()
+    @State private var showWebPage = false
 
     var body: some View {
         VStack(spacing: 0) {
-            VivoLoginWebView(
-                onResult: { r in DispatchQueue.main.async { onResult(r) } },
-                onFailure: { e in DispatchQueue.main.async { error = e } }
-            )
-            if let error {
-                Text(error)
+            ZStack {
+                // Keep one live WKWebView at desktop dimensions even while hidden so
+                // layout, canvas rendering, and polling timers keep running normally.
+                VivoLoginWebView(
+                    bridge: bridge,
+                    onResult: { r in
+                        DispatchQueue.main.async {
+                            bridge.cancelTimeout()
+                            onResult(r)
+                        }
+                    },
+                    onFailure: { e in
+                        DispatchQueue.main.async { bridge.webError = e }
+                    }
+                )
+                .frame(width: showWebPage ? 460 : 520, height: showWebPage ? 550 : 620)
+                .opacity(showWebPage ? 1 : 0.001)
+                .allowsHitTesting(showWebPage)
+                .accessibilityHidden(!showWebPage)
+
+                if !showWebPage {
+                    nativeQRCard
+                        .frame(width: 340, height: 390)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                }
+            }
+            .frame(width: showWebPage ? 460 : 340, height: showWebPage ? 550 : 390)
+            .clipped()
+
+            if showWebPage, let err = bridge.webError {
+                Text(err)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
             }
+
             Divider()
             HStack {
-                Text(L("Scan the code with your phone to sign in."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Button(showWebPage ? L("Back to QR code") : L("Use web login")) {
+                    showWebPage.toggle()
+                }
+                .buttonStyle(.link)
+                .font(.caption)
                 Spacer()
                 Button(L("Cancel")) { onCancel() }
+                    .keyboardShortcut(.cancelAction)
             }
             .padding(12)
         }
-        .frame(width: 460, height: 600)
+        .frame(width: showWebPage ? 460 : 340)
+        .onDisappear { bridge.cancelTimeout() }
+    }
+
+    private var nativeQRCard: some View {
+        VStack(spacing: 14) {
+            Text(L("Sign in to vivo account"))
+                .font(.headline)
+            Text(L("On your phone, open Settings → vivo account and scan this code."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            qrBox
+
+            statusFooter
+        }
+        .padding(24)
+    }
+
+    @ViewBuilder
+    private var qrBox: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.white)
+                .shadow(color: .black.opacity(0.06), radius: 4, y: 1)
+
+            switch bridge.qrState {
+            case .loading:
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text(L("Loading QR code…"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+            case .ready:
+                if let img = bridge.qrState.renderedImage {
+                    Image(nsImage: img)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(12)
+                } else {
+                    ProgressView()
+                }
+
+            case .scanned(let nickName):
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(.green)
+                    if !nickName.isEmpty {
+                        Text(nickName)
+                            .font(.headline)
+                            .foregroundStyle(.black)
+                    }
+                    Text(L("Scanned — confirm on your phone"))
+                        .font(.callout)
+                        .foregroundStyle(.black.opacity(0.75))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
+                }
+
+            case .expired:
+                VStack(spacing: 10) {
+                    Image(systemName: "arrow.clockwise.circle")
+                        .font(.system(size: 38))
+                        .foregroundStyle(.secondary)
+                    Text(L("QR code expired"))
+                        .font(.callout)
+                        .foregroundStyle(.black.opacity(0.8))
+                    Button(L("Refresh")) { bridge.refreshQR() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                }
+
+            case .failed(let msg):
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 34))
+                        .foregroundStyle(.orange)
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(.black.opacity(0.75))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .lineLimit(4)
+                    HStack(spacing: 8) {
+                        Button(L("Retry")) { bridge.reloadPage() }
+                            .controlSize(.small)
+                        Button(L("Use web login")) { showWebPage = true }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .frame(width: 240, height: 240)
+        // The QR card is always white so the phone camera gets a clean quiet zone;
+        // force light appearance inside it so buttons, spinners, and text stay readable in Dark Mode.
+        .environment(\.colorScheme, .light)
+    }
+
+    @ViewBuilder
+    private var statusFooter: some View {
+        switch bridge.qrState {
+        case .ready:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(L("Waiting for scan…"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .scanned:
+            Button(L("Scan with another account")) { bridge.refreshQR() }
+                .buttonStyle(.link)
+                .font(.caption)
+        default:
+            Text(" ")
+                .font(.caption)
+        }
+    }
+}
+
+/// On-demand window hosting `VivoLoginView`, used when re-signing in straight from
+/// the menu bar or an expiry notification banner without opening Settings first.
+final class VivoLoginWindowController: NSObject, NSWindowDelegate {
+    static let shared = VivoLoginWindowController()
+    private var window: NSWindow?
+
+    func show(onResult: @escaping (VivoLogin.Result) -> Void) {
+        if let existing = window {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let host = NSHostingController(rootView: VivoLoginView(
+            onResult: { [weak self] r in
+                self?.close()
+                onResult(r)
+            },
+            onCancel: { [weak self] in
+                self?.close()
+            }
+        ))
+        host.sizingOptions = .preferredContentSize
+        let w = NSWindow(contentViewController: host)
+        w.title = L("Sign in to vivo account")
+        w.styleMask = [.titled, .closable]
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.center()
+        window = w
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func close() {
+        guard let w = window else { return }
+        window = nil
+        w.delegate = nil
+        w.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window = nil
     }
 }
 
@@ -186,6 +701,25 @@ final class VivoCloudModel: ObservableObject {
     @Published var showingLogin = false
 
     private let queue = DispatchQueue(label: "vivo.cloud", qos: .userInitiated)
+    private var accountObserver: NSObjectProtocol?
+
+    init() {
+        accountObserver = NotificationCenter.default.addObserver(
+            forName: .vivoAccountDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.syncFromStore() }
+        }
+    }
+
+    deinit {
+        if let obs = accountObserver { NotificationCenter.default.removeObserver(obs) }
+    }
+
+    func syncFromStore() {
+        mode = Store.connectionMode
+        signedIn = VivoAccount.isSignedIn
+        registered = Store.vivoRegistered
+    }
 
     /// This Mac's cloud device id (derived locally; no network, no account).
     var deviceID: String { pcsuite_cloud_device_id().toString() }
@@ -270,7 +804,13 @@ final class VivoCloudModel: ObservableObject {
                 DispatchQueue.main.async { self.busy = false; apply() }
             } catch {
                 let msg = ffiMessage(error)
-                DispatchQueue.main.async { self.busy = false; self.status = msg }
+                DispatchQueue.main.async {
+                    self.busy = false
+                    self.status = msg
+                    if VivoLogin.isAuthError(msg) {
+                        NotificationCenter.default.post(name: .vivoAuthDidExpire, object: nil)
+                    }
+                }
             }
         }
     }
@@ -280,6 +820,10 @@ extension Notification.Name {
     /// Posted by the account panel after the mode or the sign-in state changes,
     /// so the app model can start or stop the account phone list.
     static let vivoAccountDidChange = Notification.Name("tech.xvanturing.vi-conn.vivoAccountDidChange")
+    /// Posted when any cloud API rejects the stored vivo token (expired / invalid).
+    static let vivoAuthDidExpire = Notification.Name("tech.xvanturing.vi-conn.vivoAuthDidExpire")
+    /// Posted when the user clicks the "vivo account session expired" notification banner.
+    static let vivoReloginRequested = Notification.Name("tech.xvanturing.vi-conn.vivoReloginRequested")
 }
 
 /// Push the mode + account into the core. Called at launch and whenever either
@@ -327,6 +871,15 @@ struct AccountTab: View {
                 if model.mode == .vivoAccount {
                     Section {
                         if model.signedIn {
+                            if appModel.cloudAuthExpired {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.orange)
+                                    Text(L("Session expired — sign in again to keep cloud transfer and account sync working."))
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
                             LabeledContent(L("Account")) {
                                 Text(VivoAccount.openID).textSelection(.enabled)
                             }
@@ -335,13 +888,19 @@ struct AccountTab: View {
                                     .foregroundStyle(model.registered ? .green : .secondary)
                             }
                             HStack {
-                                Button(model.registered ? L("Re-register") : L("Register this Mac")) {
-                                    model.register()
-                                }
-                                .disabled(model.busy)
-                                if model.registered {
-                                    Button(L("Remove")) { model.unregister() }
+                                if appModel.cloudAuthExpired {
+                                    Button(L("Sign in again…")) { model.beginLogin() }
+                                        .buttonStyle(.borderedProminent)
                                         .disabled(model.busy)
+                                } else {
+                                    Button(model.registered ? L("Re-register") : L("Register this Mac")) {
+                                        model.register()
+                                    }
+                                    .disabled(model.busy)
+                                    if model.registered {
+                                        Button(L("Remove")) { model.unregister() }
+                                            .disabled(model.busy)
+                                    }
                                 }
                                 Spacer()
                                 Button(L("Sign out")) { model.signOut() }
@@ -350,7 +909,7 @@ struct AccountTab: View {
                         } else {
                             Button(L("Sign in by QR code…")) { model.beginLogin() }
                                 .disabled(model.busy)
-                            Text(L("The vivo sign-in page opens in a window; scan the code with your phone."))
+                            Text(L("Shows a QR code to scan with your phone."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

@@ -370,3 +370,24 @@
 "Restore cancelled" = "恢复已取消";
 "Restore: checking for duplicates…" = "恢复：正在识别重复数据…";
 "Restore: cancelling…" = "恢复：正在取消…";
+
+/* vivo account QR sign-in & expiry */
+"Couldn't extract the QR code automatically. You can retry or switch to web login." = "未能自动提取二维码，你可以重试或改用网页登录。";
+"Couldn't load the QR code." = "无法加载二维码。";
+"Back to QR code" = "返回扫码登录";
+"Use web login" = "改用网页登录";
+"Sign in to vivo account" = "登录 vivo 账号";
+"On your phone, open Settings → vivo account and scan this code." = "在手机上打开「设置 → vivo 账号」，点右上角扫一扫。";
+"Loading QR code…" = "正在加载二维码…";
+"Scanned — confirm on your phone" = "已扫码，请在手机上确认登录";
+"QR code expired" = "二维码已过期";
+"Retry" = "重试";
+"Waiting for scan…" = "等待手机扫码…";
+"Scan with another account" = "切换账号扫码";
+"Session expired — sign in again to keep cloud transfer and account sync working." = "登录授权已过期，请重新扫码登录以继续使用云传输和账号同步。";
+"Sign in again…" = "重新登录…";
+"Shows a QR code to scan with your phone." = "显示登录二维码，用手机扫码即可登录。";
+"vivo account expired" = "vivo 账号登录已过期";
+"Click to sign in again by QR code." = "点击重新扫码登录。";
+"vivo account expired — Sign in again…" = "vivo 账号登录已过期 — 重新登录…";
+"Sign in again to refresh phones." = "请重新登录以刷新设备列表。";

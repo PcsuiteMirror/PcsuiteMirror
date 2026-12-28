@@ -38,6 +38,11 @@ struct MenuContent: View {
         if model.isConnected && model.clipboardLink == .down {
             Text(L("Clipboard syncs text only — images unavailable"))
         }
+        // Account mode token expired (connection centre or cloud transfer):
+        // keep a one-click re-login item right at the top of the menu.
+        if model.cloudAccountActive && model.cloudAuthExpired {
+            Button(L("vivo account expired — Sign in again…")) { model.reloginVivoAccount() }
+        }
 
         Divider()
         connectionItems
@@ -93,7 +98,7 @@ struct MenuContent: View {
             if model.cloudAccountActive {
                 Text(L("Phones on this account"))
                 if model.cloudPhones.isEmpty {
-                    Text(L("No phones listed yet."))
+                    Text(model.cloudAuthExpired ? L("Sign in again to refresh phones.") : L("No phones listed yet."))
                 }
                 ForEach(model.cloudPhones) { phone in
                     Button(cloudPhoneLabel(phone)) { model.connectCloud(phone) }

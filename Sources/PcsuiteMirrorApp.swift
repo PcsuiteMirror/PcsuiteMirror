@@ -121,12 +121,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// A click on one of our banners. "Files received" shows that batch in
-    /// Finder; the rest have nothing to open.
+    /// Finder; "vivo account expired" opens the QR sign-in window.
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            _ = Notifier.revealReceivedFiles(response.notification.request.content.userInfo)
+            let info = response.notification.request.content.userInfo
+            if Notifier.isVivoAuthExpired(info) {
+                NotificationCenter.default.post(name: .vivoReloginRequested, object: nil)
+            } else {
+                _ = Notifier.revealReceivedFiles(info)
+            }
         }
         done()
     }
