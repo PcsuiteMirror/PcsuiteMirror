@@ -9,6 +9,82 @@
     <language>en</language>
     <!-- BEGIN-ITEMS (release.sh inserts new entries here, newest first) -->
     <item>
+      <title>v0.2.0</title>
+      <pubDate>Mon, 28 Dec 2026 09:50:36 +0000</pubDate>
+      <sparkle:version>18</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+<h3>PcsuiteMirror 0.2.0</h3>
+<p>A major feature release adding separate app windows, whole-device USB backups,</p>
+<p>an optional local MCP server for AI agents, and a native vivo QR sign-in flow.</p>
+<h4>New</h4>
+<ul>
+<li><strong>App windows</strong> — open individual phone apps in their own macOS windows right</li>
+</ul>
+<p>  from the mirror window toolbar, with independent touch/keyboard input.</p>
+<ul>
+<li><strong>Whole-device USB backup</strong> — when connected over USB, choose *Back Up Phone</li>
+</ul>
+<p>  to This Mac…* from the device submenu to launch the phone's backup flow and</p>
+<p>  receive backups locally.</p>
+<ul>
+<li><strong>Local MCP server (Settings › Agent)</strong> — opt-in Streamable HTTP MCP server on</li>
+</ul>
+<p>  <code>127.0.0.1:8775</code> (token-protected in the keychain) so AI agents like Claude</p>
+<p>  Code or Codex can read the screen via on-device Vision OCR (<code>read_screen</code>,</p>
+<p>  <code>tap_text</code>), take screenshots, tap/type, browse/transfer files, and use adb</p>
+<p>  helpers (<code>ui_tree</code>, <code>launch_app</code>, <code>list_apps</code>).</p>
+<ul>
+<li><strong>Native vivo QR sign-in</strong> — extracts the vivo account login QR code into a</li>
+</ul>
+<p>  compact native macOS dialog (with a one-click fallback to the full web login</p>
+<p>  page).</p>
+<ul>
+<li><strong>Account expiry alerts</strong> — when your vivo account token expires (on either</li>
+</ul>
+<p>  the connection centre or cloud transfer), the app shows a persistent *Sign in</p>
+<p>  again…* item in the menu and posts one macOS notification banner that opens</p>
+<p>  the QR login window on click.</p>
+<h4>Fixed</h4>
+<ul>
+<li><strong>Graceful disconnect on quit</strong> — notifies the phone before quitting so the</li>
+</ul>
+<p>  clipboard relay doesn't reject the next session.</p>
+<ul>
+<li><strong>Clipboard fallback &amp; compatibility</strong> — text clipboard continues syncing over</li>
+</ul>
+<p>  the control link when the image relay is unavailable (shown as *Clipboard</p>
+<p>  syncs text only — images unavailable*), plus Android 17 lock-screen handling</p>
+<p>  and keyboard modifier key support.</p>
+<h4>Requirements</h4>
+<ul>
+<li>macOS 13 (Ventura) or later; collapsible sidebar groups and menu group titles</li>
+</ul>
+<p>  need macOS 14</p>
+<ul>
+<li><strong>Apple Silicon (arm64)</strong> — this build is arm64-only</li>
+<li>USB: just plug in and authorize USB debugging. Wi-Fi: pair by QR code, enter</li>
+</ul>
+<p>  your <code>openID</code> in <strong>Settings › Identity</strong>, or sign in under **Settings ›</p>
+<p>  Account**.</p>
+<h4>Install</h4>
+<p>If you have 0.1.6 or later, the app offers this update itself — click</p>
+<p><em>Update available</em> in the menu (or <em>Check for Updates…</em>).</p>
+<p>Otherwise: the build is signed with a Developer ID certificate and **notarized by</p>
+<p>Apple**, so it opens normally:</p>
+<p>1. Quit any running PcsuiteMirror, open the <code>.dmg</code> and drag</p>
+<p>   <strong>PcsuiteMirror.app</strong> to <strong>Applications</strong> (replace the old copy).</p>
+<p>2. Launch it from Applications. (It's a menu-bar app — look for its icon in the</p>
+<p>   menu bar, not the Dock.)</p>
+<p>The <code>.zip</code> is the same notarized app if you prefer that over the disk image.</p>
+<h4>License</h4>
+<p>GPLv3 — Copyright (C) 2026 xVanTuring.</p>
+<p><a href="https://github.com/PcsuiteMirror/PcsuiteMirror/releases/tag/v0.2.0">View full release on GitHub →</a></p>
+      ]]></description>
+      <enclosure url="https://github.com/PcsuiteMirror/PcsuiteMirror/releases/download/v0.2.0/PcsuiteMirror-0.2.0.zip" length="5967941" type="application/octet-stream" sparkle:edSignature="OUJJaZEk27FSlmwLcazlLG+byL4pv7g5864QGdDOf/kYchO+q3N6/NqZTEcnaWD8EgNJyBGV3dIop4Qqz8iEBw==" />
+    </item>
+    <item>
       <title>v0.1.9</title>
       <pubDate>Sat, 17 Oct 2026 12:23:46 +0000</pubDate>
       <sparkle:version>17</sparkle:version>
