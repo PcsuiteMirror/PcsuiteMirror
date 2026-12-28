@@ -7,6 +7,12 @@ binding) and adds the native frontend: VideoToolbox HEVC decode, an
 clipboard, SMS verify-code relay, phone notification relay, and a device panel
 (storage capacity, model).
 
+<p align="center">
+  <img src="docs/images/menu.png" alt="Menu bar dropdown" height="380" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/images/mirror.png" alt="Phone mirror window" height="380" />
+</p>
+
 ## Build
 
 ```bash
