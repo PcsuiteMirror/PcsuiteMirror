@@ -1,11 +1,7 @@
 # PcsuiteMirror
 
-A SwiftUI macOS menu-bar app that mirrors and controls an Android phone over USB
-or Wi-Fi. It wraps the pure-Rust `pcsuite` core (via the `pcsuite-ffi` swift-bridge
-binding) and adds the native frontend: VideoToolbox HEVC decode, an
-`AVSampleBufferDisplayLayer` mirror window with trackpad/keyboard input, two-way
-clipboard, SMS verify-code relay, phone notification relay, and a device panel
-(storage capacity, model).
+A native macOS menu-bar app for mirroring and controlling your vivo / iQOO phone
+over USB, Wi-Fi, or Tailscale.
 
 <p align="center">
   <img src="docs/images/menu.png" alt="Menu bar dropdown" height="380" />
@@ -13,80 +9,55 @@ clipboard, SMS verify-code relay, phone notification relay, and a device panel
   <img src="docs/images/mirror.png" alt="Phone mirror window" height="380" />
 </p>
 
-## Build
+## Features
 
-```bash
-# 1. Build the Rust static lib + Swift glue:
-(cd ../pcsuite-rs && ./crates/pcsuite-ffi/build-macos.sh)
-# 2. Generate the Xcode project and build:
-xcodegen generate
-xcodebuild -scheme PcsuiteMirror -configuration Debug build CODE_SIGNING_ALLOWED=NO
-```
+- **Screen mirroring & audio** — hardware-decoded mirroring (up to 60 fps) with
+  trackpad, mouse, and keyboard input, audio-only playback (listen to phone audio
+  on your Mac without opening the mirror window), and live audio routing/mute
+  controls.
+- **App windows** — open individual phone apps in separate macOS windows right
+  from the mirror toolbar.
+- **Files & backups** — browse, download, upload, rename, and delete phone files;
+  drag files onto the menu-bar icon to send them; receive files sent from your
+  phone (EasyShare, quick transfer, or cloud transfer); back up your phone over
+  USB.
+- **Clipboard, SMS codes & notifications** — two-way clipboard sync (text and
+  images, direction configurable), automatic SMS verification-code copy, and
+  native macOS notification forwarding.
+- **Serverless or vivo account mode** — stays completely local by default (USB,
+  local QR pairing, Wi-Fi IP, or Tailscale), or optionally sign in to your vivo
+  account by QR code to list your phones automatically and receive cloud
+  transfers.
+- **AI Agent integration (MCP)** — optional local MCP server in **Settings ›
+  Agent** so tools like Claude Code or Codex can view and operate your connected
+  phone.
 
-The `.xcodeproj` is generated from `project.yml` by [xcodegen] and is not checked
-in. The app links `../pcsuite-rs/target/release/libpcsuite_ffi.a` and compiles the
-generated Swift glue under `../pcsuite-rs/crates/pcsuite-ffi/generated/`.
+## Install
 
-[xcodegen]: https://github.com/yonaskolb/XcodeGen
+Requirements: **macOS 13 (Ventura) or later** on **Apple Silicon (arm64)**.
 
-## Configuration
+1. Download the latest `.dmg` (or `.zip`) from
+   [GitHub Releases](https://github.com/PcsuiteMirror/PcsuiteMirror/releases).
+   Builds are Developer-ID signed and notarized by Apple.
+2. Open the `.dmg` and drag **PcsuiteMirror.app** into **Applications**.
+3. Launch it from Applications — it lives in the **menu bar** (no Dock icon).
 
-**USB needs no configuration** — plug in, authorize USB debugging, connect. The
-adb channel is its own trust; no account/seed is involved.
+Updates are built in via Sparkle (**Check for Updates…** in the menu).
 
-**Wi-Fi (LAN)** presents your vivo-account `openID` to the phone, so set it once in
-the menu-bar item **“Wi-Fi identity…”**:
+## Quick start
 
-- **Account openID** — per vivo-account; the same value works for every phone
-  signed into that account (the phone only validates this). Device name / MAC are
-  cosmetic and optional.
-- **Connect without a seed (connectType=1)** — on by default; needs only the
-  openID, so adding a new phone is just typing its IP. Turn it off to use
-  **connectType=2** with a per-phone seed (from the phone’s `historyPhone`
-  `ext.seeds`).
+- **USB** — plug in your phone, allow USB debugging, and click **New Connect ›
+  Connect over USB**. No account or extra setup required.
+- **Wi-Fi (no account)** — click **New Connect › Pair new device (QR)…** and scan
+  the code from vivo PCSuite on your phone, or enter the phone's IP directly.
+- **vivo account mode** — open **Settings › Account**, switch to **vivo
+  account**, and sign in by QR code. Your phones appear directly in the menu for
+  one-click Wi-Fi connection.
 
-These are stored in the app and pushed into the core at connect time (via
-`pcsuite_set_identity` / `pcsuite_set_seed`). As a headless fallback the core also
-reads `~/.config/pcsuite/config.json` (see
-[`../pcsuite-rs/pcsuite.example.json`](../pcsuite-rs/pcsuite.example.json)). With
-neither set, the core uses placeholder values that will not pair.
+## Development
 
-## Agent (MCP)
-
-**Settings › Agent** turns on a local [MCP] server so AI agents on this Mac
-(Claude Code, Codex, …) can see and operate the connected phone. It is
-Streamable HTTP on `http://127.0.0.1:8775/mcp`, loopback only, with a bearer
-token kept in the keychain; the tab shows a ready-to-paste `claude mcp add` line.
-
-- **Screen** — `read_screen` (on-device Vision OCR: the screen's text row by
-  row with tap positions, well under half a screenshot's tokens), `tap_text`
-  (find text and tap it, waiting for it to appear), `screenshot` (for icons and
-  pictures), `tap`, `long_press`, `swipe`, `press_key`, `type_text`. Action
-  tools return the screen's text once it settles (`read_after`), so acting and
-  looking take one call. All positions are pixels in the screenshot (long edge
-  1280). With no mirror window open, these open a background stream (the phone
-  shows it is being cast) that stops 60 s after the last screen tool. The OCR
-  model takes ~16 s to load the first time a new build runs it; ~0.2 s per read
-  after that.
-- **Files** — `list_files`, `download_files`, `upload_files`, `create_folder`;
-  `rename_file` / `delete_files` only while the user allows file changes (off by
-  default).
-- **Device** — `get_state`, `connect`, `list_notifications` (with the latest SMS
-  code).
-- **adb** — `ui_tree` (on-screen elements with tap positions, icon-only
-  buttons included), `launch_app`, `list_apps`. They need adb to see the phone
-  (a USB cable with USB debugging allowed); the session itself can stay on
-  Wi-Fi. Only a device of the connected phone's own model is used, so another
-  phone or tablet on the cable is never driven by mistake.
-
-The server lives in the app rather than in a separate process because the phone
-allows one control session at a time — a second client would knock the app off.
-It never answers `404` to a session id it doesn't know (the official TypeScript
-SDK, which Claude Code uses, doesn't re-initialize after one, so an idle hour or
-an app restart would leave the client disconnected), and it reopens its listener
-on its own after a failure or a wake from sleep.
-
-[MCP]: https://modelcontextprotocol.io
+See [`DEV.md`](DEV.md) for architecture notes, building from source, advanced
+Wi-Fi identity configuration, and MCP server details.
 
 ## License
 

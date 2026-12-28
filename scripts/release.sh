@@ -59,7 +59,7 @@ SPARKLE_BIN_DIR="${BUILD_DIR}/SourcePackages/artifacts/sparkle/Sparkle/bin"
 # author's other notarized apps; override NOTARY_PROFILE via env if you stored
 # the credentials under a different name.
 TEAM_ID="T8F5T6HKG8"
-NOTARY_PROFILE="${NOTARY_PROFILE:-noticky-notary}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-zqsd-notary}"
 
 # ── Args ────────────────────────────────────────────────────────────
 usage() {

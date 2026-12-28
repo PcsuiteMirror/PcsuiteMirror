@@ -61,12 +61,12 @@ checking first avoids a wasted build:
 
 ```bash
 gh auth status                                              # must be logged in
-xcrun notarytool history --keychain-profile noticky-notary  # notary creds + current Apple agreement
+xcrun notarytool history --keychain-profile zqsd-notary  # notary creds + current Apple agreement
 security find-identity -v -p codesigning | grep 'Developer ID Application.*T8F5T6HKG8'
 git status --porcelain                                      # must be empty (clean tree)
 ```
 
-- Notary profile is `noticky-notary` (override with `NOTARY_PROFILE=…`).
+- Notary profile is `zqsd-notary` (override with `NOTARY_PROFILE=…`).
 - Signing team is `T8F5T6HKG8`. A 403 "required agreement" from notarytool means
   someone must re-accept the Program License Agreement at developer.apple.com.
 
