@@ -29,11 +29,12 @@
 #       App Store Connect before releasing.
 #
 # Usage:
-#   ./scripts/release.sh <version> [--notes-file <path>] [--dry-run]
+#   ./scripts/release.sh <version> [--notes-file <path>] [--no-rust] [--dry-run]
 #
 # Examples:
 #   ./scripts/release.sh 0.0.1
 #   ./scripts/release.sh 0.0.1 --notes-file docs/release-notes-0.0.1.md
+#   ./scripts/release.sh 0.0.1 --no-rust --notes-file docs/release-notes-0.0.1.md
 #   ./scripts/release.sh 0.0.1 --dry-run
 #
 set -euo pipefail
@@ -64,11 +65,13 @@ NOTARY_PROFILE="${NOTARY_PROFILE:-zqsd-notary}"
 # ── Args ────────────────────────────────────────────────────────────
 usage() {
     cat <<EOF >&2
-Usage: $(basename "$0") <version> [--notes-file <path>] [--dry-run]
+Usage: $(basename "$0") <version> [--notes-file <path>] [--no-rust] [--dry-run]
 
   <version>          CFBundleShortVersionString, e.g. 0.0.1
   --notes-file PATH  File whose contents become the GitHub release body
                      (default: gh --generate-notes from commit messages).
+  --no-rust          Skip building the Rust core locally; link the prebuilt
+                     static library at ../pcsuite-rs/target/release/libpcsuite_ffi.a.
   --dry-run          Bump version + build + Developer-ID sign + package
                      locally, but SKIP notarization, commit, push, tag and
                      the GitHub release. Reverts the version bump afterwards
@@ -79,11 +82,13 @@ EOF
 
 VERSION=""
 NOTES_FILE=""
+BUILD_RUST=true
 DRY_RUN=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --notes-file)  NOTES_FILE="${2:?--notes-file needs a path}"; shift 2 ;;
+        --no-rust)     BUILD_RUST=false; shift ;;
         --dry-run)     DRY_RUN=true; shift ;;
         -h|--help)     usage ;;
         -*)            echo "Unknown flag: $1" >&2; usage ;;
@@ -113,11 +118,16 @@ echo "==> Version $VERSION  •  Tag $TAG  •  Assets $ZIP_ASSET + $DMG_ASSET"
 echo "==> Pre-flight checks"
 
 [[ -f project.yml ]] || { echo "ERROR: run from repo root (no project.yml)" >&2; exit 1; }
-[[ -x "$RUST_BUILD" ]] || { echo "ERROR: Rust build script not found/executable: $RUST_BUILD" >&2; exit 1; }
 
 command -v xcodegen >/dev/null || { echo "ERROR: xcodegen not on PATH (brew install xcodegen)" >&2; exit 1; }
 command -v xcodebuild >/dev/null || { echo "ERROR: xcodebuild not on PATH (install Xcode)" >&2; exit 1; }
-command -v cargo >/dev/null || { echo "ERROR: cargo not on PATH (install Rust)" >&2; exit 1; }
+if [[ "$BUILD_RUST" == "true" ]]; then
+    [[ -x "$RUST_BUILD" ]] || { echo "ERROR: Rust build script not found/executable: $RUST_BUILD" >&2; exit 1; }
+    command -v cargo >/dev/null || { echo "ERROR: cargo not on PATH (install Rust)" >&2; exit 1; }
+else
+    [[ -f "${RUST_DIR}/target/release/libpcsuite_ffi.a" ]] \
+        || { echo "ERROR: --no-rust set but prebuilt static lib missing: ${RUST_DIR}/target/release/libpcsuite_ffi.a" >&2; exit 1; }
+fi
 
 # Developer ID Application signing identity for our team (needed for both real
 # and dry runs, since we sign in both). Resolve to the SHA-1 hash so codesign
@@ -196,8 +206,12 @@ if [[ "$DRY_RUN" == "false" ]]; then
 fi
 
 # ── Build the Rust static lib + Swift glue ──────────────────────────
-echo "==> Building Rust core ($RUST_BUILD)"
-"$RUST_BUILD"
+if [[ "$BUILD_RUST" == "true" ]]; then
+    echo "==> Building Rust core ($RUST_BUILD)"
+    "$RUST_BUILD"
+else
+    echo "==> Skipping Rust build (--no-rust; using prebuilt ${RUST_DIR}/target/release/libpcsuite_ffi.a)"
+fi
 
 # ── Bump version in project.yml ─────────────────────────────────────
 current_short=$(grep -E 'MARKETING_VERSION:' project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
