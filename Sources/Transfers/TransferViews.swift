@@ -130,6 +130,7 @@ struct TransferRowView: View {
 
 struct TransferSidePanel: View {
     @ObservedObject var app: AppModel
+    @ObservedObject var transfers: TransferCenter
     @Binding var showAll: Bool
     let close: () -> Void
 
@@ -137,8 +138,8 @@ struct TransferSidePanel: View {
         VStack(spacing: 0) {
             HStack {
                 Text(L("Transfers")).font(.headline)
-                if app.transfers.activeCount > 0 {
-                    Text("\(app.transfers.activeCount)")
+                if transfers.activeCount > 0 {
+                    Text("\(transfers.activeCount)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
@@ -155,19 +156,18 @@ struct TransferSidePanel: View {
             .padding(12)
             Divider()
 
-            if app.transfers.items.isEmpty {
-                Spacer()
+            if transfers.items.isEmpty {
                 ContentUnavailableViewCompat(
                     title: L("No transfers yet"),
                     symbol: "arrow.up.arrow.down",
                     detail: L("Send files from this Mac or browse phone files.")
                 )
-                Spacer()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(app.transfers.items.prefix(30)) { item in
-                            TransferRowView(item: item, center: app.transfers)
+                        ForEach(transfers.items.prefix(30)) { item in
+                            TransferRowView(item: item, center: transfers)
                             Divider()
                         }
                     }
@@ -199,6 +199,8 @@ struct TransferSidePanel: View {
 
 struct TransferCenterPage: View {
     @ObservedObject var app: AppModel
+    @ObservedObject var transfers: TransferCenter
+    let onSend: () -> Void
 
     private enum Filter: String, CaseIterable {
         case all, active, received, sent
@@ -215,7 +217,7 @@ struct TransferCenterPage: View {
     @State private var filter: Filter = .all
 
     private var filtered: [TransferItem] {
-        app.transfers.items.filter { item in
+        transfers.items.filter { item in
             switch filter {
             case .all: return true
             case .active: return item.status.isActive
@@ -225,34 +227,57 @@ struct TransferCenterPage: View {
         }
     }
 
+    private var hasFinishedItems: Bool {
+        transfers.items.contains { !$0.status.isActive }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 12) {
+                Text(L("Transfers"))
+                    .font(.headline)
                 Picker(L("Filter"), selection: $filter) {
                     ForEach(Filter.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 360)
-                Spacer()
-            }
-            .padding(12)
-
-            if filtered.isEmpty {
-                Spacer()
-                ContentUnavailableViewCompat(
-                    title: L("Nothing here"),
-                    symbol: "tray",
-                    detail: L("Files you send, download or receive appear here.")
-                )
-                Spacer()
-            } else {
-                List {
-                    ForEach(filtered) { item in
-                        TransferRowView(item: item, center: app.transfers)
-                    }
+                .frame(maxWidth: 320)
+                Spacer(minLength: 8)
+                if transfers.activeCount > 0 {
+                    Label(String(format: L("%lld active"), transfers.activeCount),
+                          systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .listStyle(.inset)
+                Button(L("Clear Finished")) { transfers.clearHistory() }
+                    .controlSize(.small)
+                    .disabled(!hasFinishedItems)
+                Button(action: onSend) {
+                    Label(L("Send Files"), systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(!app.isConnected)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            .background(.bar)
+            Divider()
+
+            List {
+                ForEach(filtered) { item in
+                    TransferRowView(item: item, center: transfers)
+                }
+            }
+            .listStyle(.inset)
+            .overlay {
+                if filtered.isEmpty {
+                    ContentUnavailableViewCompat(
+                        title: L("Nothing here"),
+                        symbol: "tray",
+                        detail: L("Files you send, download or receive appear here.")
+                    )
+                }
             }
 
             Divider()
@@ -262,25 +287,18 @@ struct TransferCenterPage: View {
                     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(URL(fileURLWithPath: dir))
                 }
+                .controlSize(.small)
                 Spacer()
-                Button(L("Clear Finished")) { app.transfers.clearHistory() }
-                    .disabled(!app.transfers.items.contains { !$0.status.isActive })
+                Text(String(format: L("%lld item(s)"), filtered.count))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 16)
+            .frame(height: 36)
+            .background(.bar)
         }
-        .navigationTitle(L("Transfers"))
-        .navigationSubtitle(L("Send, download and receive history"))
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { clearFinished() } label: { Label(L("Clear Finished"), systemImage: "clear") }
-                    .help(L("Clear Finished"))
-                    .disabled(!app.transfers.items.contains { !$0.status.isActive })
-            }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    private func clearFinished() { app.transfers.clearHistory() }
 }
 
 struct SendFilesSheet: View {

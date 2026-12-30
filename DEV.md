@@ -14,7 +14,7 @@ windows, and an optional local MCP server.
 (cd ../pcsuite-rs && ./crates/pcsuite-ffi/build-macos.sh)
 # 2. Generate the Xcode project and build:
 xcodegen generate
-xcodebuild -scheme PcsuiteMirror -configuration Debug build CODE_SIGNING_ALLOWED=NO
+xcodebuild -scheme PcsuiteMirror -configuration Debug -derivedDataPath build.noindex/DD build CODE_SIGNING_ALLOWED=NO
 ```
 
 For a locally signed Debug build (same team identity as releases, needed for
@@ -24,6 +24,10 @@ notifications):
 ./scripts/dev-build.sh            # Rust + Swift + Developer-ID sign
 ./scripts/dev-build.sh --no-rust  # Swift-only rebuild
 ```
+
+Debug builds live under `build.noindex/DD/` (the `.noindex` suffix keeps Debug
+apps out of Spotlight and Launchpad); the signed app is at
+`build.noindex/DD/Build/Products/Debug/PcsuiteMirror.app`.
 
 The `.xcodeproj` is generated from `project.yml` by [xcodegen] and is not checked
 in. The app links `../pcsuite-rs/target/release/libpcsuite_ffi.a` and compiles the

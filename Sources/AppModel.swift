@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import Combine
 import SwiftUI
 
 /// Mirror-window link status, surfaced so the window can show a reconnect overlay
@@ -235,6 +236,7 @@ final class AppModel: ObservableObject {
     // Agent (MCP) server — Settings › Agent. It lives as long as the app.
     let mcp = MCPServer()
     lazy var transfers: TransferCenter = TransferCenter(app: self)
+    private var transfersCancellable: AnyCancellable?
     @Published var pendingMainSheet: PendingMainSheet?
     @Published var requestedMainPage: String?
 
@@ -344,6 +346,9 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 PreferencesWindowController.shared.show(model: self, tab: tab)
             }
+        }
+        transfersCancellable = transfers.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
         }
         transfers.onUploadFinished = { [weak self] count, dir in
             guard let self else { return }

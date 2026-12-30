@@ -49,7 +49,7 @@ private struct IdentityDraft: Equatable {
         Store.lanUseRemote = useRemote
         // A row still being typed keeps its place in the draft; only rows with an
         // address are worth persisting.
-        Store.seeds = seeds.filter { !trim($0.ip).isEmpty }
+        Store.seeds = seeds.filter { !trim($0.ip).isEmpty && !trim($0.seed).isEmpty }
     }
 }
 
@@ -58,54 +58,97 @@ private struct IdentityDraft: Equatable {
 /// they're made and reach the core at the next connect (`applyIdentityToCore`).
 struct IdentityTab: View {
     @State private var draft = IdentityDraft.load()
+    @State private var showAdvanced = false
 
     var body: some View {
         Form {
             Section {
-                TextField(L("Account openID"), text: $draft.openID)
-                TextField(L("Clipboard PC id"), text: $draft.clipPcId)
-                TextField(L("Device name"), text: $draft.deviceName)
-                TextField(L("PC MAC (optional)"), text: $draft.pcMac)
-                TextField(L("Account label (optional)"), text: $draft.account)
-            } header: {
-                Text(L("Account identity"))
-            } footer: {
-                Text(L("openID is per vivo-account (same for every phone on it), required for Wi-Fi connect AND clipboard (incl. USB — shared clipboard is account-scoped). Clipboard PC id must match the id the phone registered for this Mac at pairing, or phone→Mac clipboard won't sync. Mac/name aren't validated."))
-            }
-
-            Section {
-                Toggle(L("Connect without a seed (connectType=1)"), isOn: $draft.useRemote)
-            } footer: {
-                Text(L("Recommended for a new device — needs only the openID. Turn off to use the per-phone seed below (connectType=2)."))
-            }
-
-            Section {
-                ForEach($draft.seeds) { $e in
-                    HStack {
-                        TextField("192.168.x.x", text: $e.ip).frame(width: 130)
-                        TextField(L("seed UUID"), text: $e.seed)
-                        Button {
-                            draft.seeds.removeAll { $0.id == e.id }
-                        } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                    GridRow {
+                        Text(L("Account openID")).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                        TextField("openID", text: $draft.openID).textFieldStyle(.roundedBorder)
+                    }
+                    GridRow {
+                        Text(L("Clipboard PC id")).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                        TextField("6 hex", text: $draft.clipPcId).textFieldStyle(.roundedBorder)
                     }
                 }
-                Button {
-                    draft.seeds.append(SeedEntry(ip: "", seed: ""))
-                } label: { Label(L("Add phone seed"), systemImage: "plus") }
+                .padding(.vertical, 2)
+                TipBanner(L("Used by Wi-Fi sign-in and shared clipboard."),
+                          details: L("openID is per vivo-account (same for every phone on it), required for Wi-Fi connect AND clipboard (incl. USB — shared clipboard is account-scoped). Clipboard PC id must match the id the phone registered for this Mac at pairing, or phone→Mac clipboard won't sync. Mac/name aren't validated."),
+                          kind: .info)
+                    .tipFormRow()
             } header: {
-                Text(L("Per-phone seeds (connectType=2)"))
+                Text(L("Account identity"))
+            }
+
+            Section {
+                Toggle(L("Connect without a seed"), isOn: $draft.useRemote)
+                TipBanner(draft.useRemote ? L("Recommended for a new phone.") : L("Using per-phone seeds."),
+                          details: L("Recommended for a new device — needs only the openID. Turn off to use the per-phone seed below (connectType=2)."),
+                          kind: draft.useRemote ? .success : .info)
+                    .tipFormRow()
+            } header: {
+                Text(L("Wi-Fi Verification"))
+            }
+
+            if !draft.useRemote {
+                Section {
+                    ForEach($draft.seeds) { $e in
+                        HStack(spacing: 8) {
+                            TextField("192.168.x.x", text: $e.ip)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 132)
+                            TextField(L("seed UUID"), text: $e.seed)
+                                .textFieldStyle(.roundedBorder)
+                            Button { draft.seeds.removeAll { $0.id == e.id } } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help(L("Remove"))
+                        }
+                    }
+                    Button { draft.seeds.append(SeedEntry(ip: "", seed: "")) } label: {
+                        Label(L("Add phone seed"), systemImage: "plus")
+                    }
+                    TipBanner(draft.seeds.isEmpty ? L("No phone seeds saved yet.") : L("Seeds are matched by phone Wi-Fi IP."),
+                              details: L("Each phone looks up its seed by its current Wi-Fi IP. If a phone changes Wi-Fi networks and gets a new IP, add the seed for that new IP as well."),
+                              kind: draft.seeds.isEmpty ? .warning : .info)
+                        .tipFormRow()
+                } header: {
+                    Text(L("Per-phone seeds"))
+                }
+            }
+
+            Section {
+                DisclosureGroup(isExpanded: $showAdvanced) {
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                        GridRow {
+                            Text(L("Device name")).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                            TextField(L("Device name"), text: $draft.deviceName).textFieldStyle(.roundedBorder)
+                        }
+                        GridRow {
+                            Text(L("PC MAC (optional)")).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                            TextField(L("PC MAC (optional)"), text: $draft.pcMac).textFieldStyle(.roundedBorder)
+                        }
+                        GridRow {
+                            Text(L("Account label (optional)")).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                            TextField(L("Account label (optional)"), text: $draft.account).textFieldStyle(.roundedBorder)
+                        }
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Text(L("Advanced device details (optional)"))
+                }
             }
         }
         .formStyle(.grouped)
-        // Sign-in fills the openID / clipboard id behind this tab's back; re-read
-        // whenever the tab comes into view so it never shows stale values.
         .onAppear { draft = .load() }
         .onChange(of: draft) { $0.save() }
     }
 }
 
-// MARK: - Settings window
+// MARK: - Settings window// MARK: - Settings window
 
 /// The tabs, in toolbar order. Each carries the SF Symbol and the height its
 /// content wants — the window resizes to the selected tab, Preferences-style.
@@ -137,7 +180,7 @@ enum PreferencesTab: Int, CaseIterable {
         case .general: return 500
         case .mirroring: return 470
         case .notifications: return 300
-        case .identity: return 540
+        case .identity: return 520
         case .account: return 580
         case .agent: return 620
         }
@@ -171,10 +214,11 @@ struct GeneralTab: View {
                     Text("\(L("Reconnect attempts")): \(model.reconnectLimit)")
                 }
                 .disabled(!model.autoReconnect)
+                TipBanner(L("Reconnect checks reachability before dialing."),
+                          details: L("Each attempt checks whether the phone is reachable before dialing, so 1 is usually enough — a phone that isn't on the network won't appear on a retry."),
+                          kind: .info).tipFormRow()
             } header: {
                 Text(L("Startup"))
-            } footer: {
-                Text(L("Each attempt checks whether the phone is reachable before dialing, so 1 is usually enough — a phone that isn't on the network won't appear on a retry."))
             }
 
             Section {
@@ -200,7 +244,7 @@ struct GeneralTab: View {
                 }
                 TipBanner(L("New folder applies after restarting the app."),
                           details: L("Background receivers for EasyShare and cloud transfer are started with the saved folder. Restart PcsuiteMirror to use the new folder for every incoming path."),
-                          kind: .info)
+                          kind: .info).tipFormRow()
             } header: {
                 Text(L("File Transfers"))
             }
@@ -212,10 +256,11 @@ struct GeneralTab: View {
                                value: "\(updater.currentVersion) (\(updater.currentBuild))")
                 Button(L("Check for Updates…")) { updater.checkForUpdates() }
                     .disabled(!updater.canCheck)
+                TipBanner(L("Updates never interrupt you."),
+                          details: L("Updates are signed and verified before they install. A background check that finds one shows it in the menu instead of interrupting you."),
+                          kind: .info).tipFormRow()
             } header: {
                 Text(L("Updates"))
-            } footer: {
-                Text(L("Updates are signed and verified before they install. A background check that finds one shows it in the menu instead of interrupting you."))
             }
 
             Section {
@@ -269,10 +314,11 @@ struct NotificationsTab: View {
                 Toggle(L("Device connected"), isOn: $model.notifyOnConnect)
                 Toggle(L("Files sent or received"), isOn: $model.notifyOnFileTransfer)
                 Toggle(L("Phone notifications"), isOn: $model.notifyEnabled)
+                TipBanner(L("Failures are always reported."),
+                          details: L("Failures — a connect that didn't work, a transfer that didn't finish — are always reported. Phone notifications are forwarded by the phone only while that switch is on."),
+                          kind: .info).tipFormRow()
             } header: {
                 Text(L("Show a notification for"))
-            } footer: {
-                Text(L("Failures — a connect that didn't work, a transfer that didn't finish — are always reported. Phone notifications are forwarded by the phone only while that switch is on."))
             }
         }
         .formStyle(.grouped)

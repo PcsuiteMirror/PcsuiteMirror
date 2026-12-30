@@ -861,9 +861,8 @@ struct AccountTab: View {
                         ForEach(ConnectionMode.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.radioGroup)
-                    Text(model.mode.blurb)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    TipBanner(model.mode == .serverless ? L("Works locally without a vivo account.") : L("Adds account phones and cloud transfer."),
+                              details: model.mode.blurb, kind: .info).tipFormRow()
                 } header: {
                     Text(L("Connection mode"))
                 }
@@ -872,13 +871,9 @@ struct AccountTab: View {
                     Section {
                         if model.signedIn {
                             if appModel.cloudAuthExpired {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(.orange)
-                                    Text(L("Session expired — sign in again to keep cloud transfer and account sync working."))
-                                        .font(.caption)
-                                        .foregroundStyle(.orange)
-                                }
+                                TipBanner(L("vivo account session expired."),
+                                          details: L("Session expired — sign in again to keep cloud transfer and account sync working."),
+                                          kind: .warning).tipFormRow()
                             }
                             LabeledContent(L("Account")) {
                                 Text(VivoAccount.openID).textSelection(.enabled)
@@ -916,13 +911,14 @@ struct AccountTab: View {
                         if !model.status.isEmpty {
                             HStack(spacing: 6) {
                                 if model.busy { ProgressView().controlSize(.small) }
-                                Text(model.status).font(.caption).foregroundStyle(.secondary)
+                                Text(model.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
+                        TipBanner(L("Registration lets account phones find this Mac."),
+                                  details: L("Registering publishes this Mac's name, model and LAN address to vivo so your phone can list it. Signing in also fills in the openID and clipboard PC id automatically."),
+                                  kind: .info).tipFormRow()
                     } header: {
                         Text(L("vivo account"))
-                    } footer: {
-                        Text(L("Registering publishes this Mac's name, model and LAN address to vivo so your phone can list it. Signing in also fills in the openID and clipboard PC id automatically."))
                     }
 
                     if model.signedIn {
@@ -951,10 +947,11 @@ struct AccountTab: View {
                                 }
                             }
                             Button(L("Refresh")) { appModel.refreshCloudPhones() }
+                            TipBanner(L("Addresses come from the vivo account."),
+                                      details: L("Addresses come from the account, so a phone can be connected to without typing its IP. The phone starting the session itself is not supported yet."),
+                                      kind: .info).tipFormRow()
                         } header: {
                             Text(L("Phones on this account"))
-                        } footer: {
-                            Text(L("Addresses come from the account, so a phone can be connected to without typing its IP. The phone starting the session itself is not supported yet."))
                         }
 
                         Section {
@@ -969,8 +966,9 @@ struct AccountTab: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                        } footer: {
-                            Text(L("Holds a background connection to the phone so it lists this Mac as available. Turn off to stop appearing until you connect."))
+                            TipBanner(L("Keeps this Mac visible to your phone."),
+                                      details: L("Holds a background connection to the phone so it lists this Mac as available. Turn off to stop appearing until you connect."),
+                                      kind: .info).tipFormRow()
                         }
                     }
 

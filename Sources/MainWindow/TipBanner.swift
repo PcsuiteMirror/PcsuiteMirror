@@ -97,3 +97,11 @@ struct TipBanner: View {
         .accessibilityElement(children: .contain)
     }
 }
+
+extension View {
+    /// Puts a TipBanner inside a Form section without double card backgrounds.
+    func tipFormRow() -> some View {
+        listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+    }
+}

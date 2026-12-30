@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # scripts/dev-build.sh
 #
-# Build the Debug .app into build/DD and sign it with the team's Developer ID
-# certificate — the "dev build" you run straight from build/DD. Nothing is
+# Build the Debug .app into build.noindex/DD and sign it with the team's Developer ID
+# certificate — the "dev build" you run straight from build.noindex/DD. The
+# `.noindex` suffix keeps Debug bundles out of Spotlight and Launchpad. Nothing is
 # zipped, notarized, or copied to dist/; that is release.sh's job.
 #
 # Why sign a Debug build at all: the Xcode project leaves it ad-hoc signed by
@@ -29,7 +30,7 @@ cd "$ROOT"
 
 SCHEME="PcsuiteMirror"
 PROJECT="PcsuiteMirror.xcodeproj"
-BUILD_DIR="build/DD"
+BUILD_DIR="build.noindex/DD"
 APP="$BUILD_DIR/Build/Products/Debug/$SCHEME.app"
 RUST_BUILD="../pcsuite-rs/crates/pcsuite-ffi/build-macos.sh"
 TEAM_ID="T8F5T6HKG8"        # same team as release.sh
@@ -58,14 +59,23 @@ if [[ "$BUILD_RUST" == "true" ]]; then
     "$RUST_BUILD"
 fi
 
+mkdir -p "$BUILD_DIR"
+touch "$ROOT/build.noindex/.metadata_never_index"
+BUILD_LOG="$BUILD_DIR/xcodebuild.log"
+
 echo "==> Building Debug $SCHEME.app → $APP"
-xcodebuild \
+if ! xcodebuild \
     -project "$PROJECT" \
     -scheme "$SCHEME" \
     -configuration Debug \
     -derivedDataPath "$BUILD_DIR" \
     CODE_SIGNING_ALLOWED=NO \
-    build 2>&1 | grep -E "(error:|warning: .*Sources/|BUILD SUCCEEDED|BUILD FAILED)" || true
+    build >"$BUILD_LOG" 2>&1; then
+    echo "ERROR: xcodebuild failed (full log: $BUILD_LOG)" >&2
+    grep -E "error:|BUILD FAILED" "$BUILD_LOG" | tail -40 >&2 || true
+    exit 1
+fi
+grep -E "warning: .*Sources/|BUILD SUCCEEDED" "$BUILD_LOG" || true
 [[ -d "$APP" ]] || { echo "ERROR: built app missing at $APP" >&2; exit 1; }
 
 echo "==> Signing (team $TEAM_ID, no hardened runtime)"

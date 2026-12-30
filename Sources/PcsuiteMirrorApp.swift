@@ -119,10 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // Menu-bar-first app: main window and mirror windows add a Dock icon only
         // while they are open (see WindowActivationPolicy).
         WindowActivationPolicy.shared.setWindow("main", active: false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            if Store.knownDevices.isEmpty && Store.lastDevice == nil {
-                NotificationCenter.default.post(name: .openMainWindowRequested, object: nil)
-            }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            NotificationCenter.default.post(name: .openMainWindowRequested, object: nil)
         }
         // Starts Sparkle's scheduler; it lives for the rest of the process.
         _ = UpdaterService.shared

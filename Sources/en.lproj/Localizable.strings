@@ -557,3 +557,40 @@
 "vivo account session expired. Sign in again." = "vivo account session expired. Sign in again.";
 
 "Leave blank for phone default" = "Leave blank for phone default";
+
+/* Settings identity and compact tips */
+"%lld active" = "%lld active";
+"Addresses come from the vivo account." = "Addresses come from the vivo account.";
+"Adds account phones and cloud transfer." = "Adds account phones and cloud transfer.";
+"Advanced device details (optional)" = "Advanced device details (optional)";
+"Claude Code command" = "Claude Code command";
+"Connect without a seed" = "Connect without a seed";
+"Destructive file actions need permission." = "Destructive file actions need permission.";
+"Each phone looks up its seed by its current Wi-Fi IP. If a phone changes Wi-Fi networks and gets a new IP, add the seed for that new IP as well." = "Each phone looks up its seed by its current Wi-Fi IP. If a phone changes Wi-Fi networks and gets a new IP, add the seed for that new IP as well.";
+"Failures are always reported." = "Failures are always reported.";
+"Keeps this Mac visible to your phone." = "Keeps this Mac visible to your phone.";
+"Local AI agent access, protected by token." = "Local AI agent access, protected by token.";
+"MCP server error" = "MCP server error";
+"No phone seeds saved yet." = "No phone seeds saved yet.";
+"Other clients use the same URL and token header." = "Other clients use the same URL and token header.";
+"Per-phone seeds" = "Per-phone seeds";
+"Recommended for a new phone." = "Recommended for a new phone.";
+"Reconnect checks reachability before dialing." = "Reconnect checks reachability before dialing.";
+"Registration lets account phones find this Mac." = "Registration lets account phones find this Mac.";
+"Resetting the token disconnects old clients." = "Resetting the token disconnects old clients.";
+"Seeds are matched by phone Wi-Fi IP." = "Seeds are matched by phone Wi-Fi IP.";
+"Updates never interrupt you." = "Updates never interrupt you.";
+"Used by Wi-Fi sign-in and shared clipboard." = "Used by Wi-Fi sign-in and shared clipboard.";
+"Using per-phone seeds." = "Using per-phone seeds.";
+"Wi-Fi Verification" = "Wi-Fi Verification";
+"Works locally without a vivo account." = "Works locally without a vivo account.";
+"Account identity" = "Account identity";
+"Account label (optional)" = "Account label (optional)";
+"Account openID" = "Account openID";
+"Add phone seed" = "Add phone seed";
+"Clipboard PC id" = "Clipboard PC id";
+"Device name" = "Device name";
+"PC MAC (optional)" = "PC MAC (optional)";
+"Recommended for a new device — needs only the openID. Turn off to use the per-phone seed below (connectType=2)." = "Recommended for a new device — needs only the openID. Turn off to use the per-phone seed below (connectType=2).";
+"openID is per vivo-account (same for every phone on it), required for Wi-Fi connect AND clipboard (incl. USB — shared clipboard is account-scoped). Clipboard PC id must match the id the phone registered for this Mac at pairing, or phone→Mac clipboard won't sync. Mac/name aren't validated." = "openID is per vivo-account (same for every phone on it), required for Wi-Fi connect AND clipboard (incl. USB — shared clipboard is account-scoped). Clipboard PC id must match the id the phone registered for this Mac at pairing, or phone→Mac clipboard won't sync. Mac/name aren't validated.";
+"seed UUID" = "seed UUID";

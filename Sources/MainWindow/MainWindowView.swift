@@ -44,6 +44,7 @@ struct MainWindowView: View {
             get: { selection },
             set: { newValue in
                 selection = newValue
+                if newValue == .transfers { showTransferPanel = false }
                 if case .browser(let place) = newValue {
                     if browser.place == place { browser.reload() } else { browser.go(place) }
                 }
@@ -61,7 +62,7 @@ struct MainWindowView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showTransferPanel {
                     Divider()
-                    TransferSidePanel(app: app, showAll: Binding(
+                    TransferSidePanel(app: app, transfers: app.transfers, showAll: Binding(
                         get: { false },
                         set: { _ in
                             selection = .transfers
@@ -72,6 +73,7 @@ struct MainWindowView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .navigationTitle(L("PcsuiteMirror"))
         .frame(minWidth: 940, minHeight: 580)
         .background(MainWindowPolicyBridge())
         .onAppear { initialize() }
@@ -153,7 +155,9 @@ struct MainWindowView: View {
         switch page {
         case "connect": selection = .connect
         case "overview": selection = app.isConnected ? .overview : .connect
-        case "transfers": selection = .transfers
+        case "transfers":
+            selection = .transfers
+            showTransferPanel = false
         case "browser":
             let folder = BrowserPlace.folder(BrowserPlace.storageRoot)
             selection = .browser(folder)
@@ -309,7 +313,9 @@ struct MainWindowView: View {
                 })
             }
         case .transfers:
-            TransferCenterPage(app: app)
+            TransferCenterPage(app: app, transfers: app.transfers, onSend: {
+                activeSheet = PendingMainSheet(kind: .sendFiles)
+            })
         case .connect:
             ConnectionHomePage(app: app, onPair: { method in
                 activeSheet = PendingMainSheet(kind: .pairing(method))
@@ -398,6 +404,12 @@ struct OverviewPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text(L("Overview")).font(.title2.weight(.semibold))
+                    Spacer()
+                    Button(L("Send Files"), action: onSend)
+                        .buttonStyle(.borderedProminent)
+                }
                 deviceCard
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
@@ -450,13 +462,6 @@ struct OverviewPage: View {
                 }
             }
             .padding(22)
-        }
-        .navigationTitle(app.deviceInfo?.name.isEmpty == false ? app.deviceInfo!.name : (app.lastDevice?.displayName ?? L("Overview")))
-        .navigationSubtitle(app.lastDevice?.routeLabel ?? L("Connected"))
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { onSend() } label: { Label(L("Send Files"), systemImage: "square.and.arrow.up") }
-            }
         }
     }
 
@@ -603,8 +608,6 @@ struct ConnectionHomePage: View {
             }
             .padding(24)
         }
-        .navigationTitle(L("Connect Phone"))
-        .navigationSubtitle("")
     }
 
     private func entryButton(_ title: String, subtitle: String, symbol: String, action: @escaping () -> Void) -> some View {

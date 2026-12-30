@@ -583,3 +583,30 @@
 "vivo account session expired. Sign in again." = "vivo 账号登录已过期，请重新登录。";
 
 "Leave blank for phone default" = "留空则使用默认目录（Download/vivo办公套件）";
+
+/* Settings identity and compact tips */
+"%lld active" = "%lld 项进行中";
+"Addresses come from the vivo account." = "地址来自 vivo 账号。";
+"Adds account phones and cloud transfer." = "提供账号设备列表与云传输。";
+"Advanced device details (optional)" = "高级设备信息（可选）";
+"Claude Code command" = "Claude Code 配置命令";
+"Connect without a seed" = "免 seed 连接（推荐）";
+"Destructive file actions need permission." = "删除、重命名需单独授权。";
+"Each phone looks up its seed by its current Wi-Fi IP. If a phone changes Wi-Fi networks and gets a new IP, add the seed for that new IP as well." = "每台手机按当前 Wi-Fi IP 查找对应 seed。手机换网络后 IP 变了，需要为新 IP 也添加对应 seed。";
+"Failures are always reported." = "失败事件始终会通知。";
+"Keeps this Mac visible to your phone." = "让手机能发现这台 Mac。";
+"Local AI agent access, protected by token." = "本机 AI 工具访问，受 token 保护。";
+"MCP server error" = "MCP 服务报错";
+"No phone seeds saved yet." = "还没有保存手机 seed。";
+"Other clients use the same URL and token header." = "其他客户端使用相同地址与 token。";
+"Per-phone seeds" = "各手机的 seed";
+"Recommended for a new phone." = "新设备推荐使用。";
+"Reconnect checks reachability before dialing." = "重连前先检测手机是否可达。";
+"Registration lets account phones find this Mac." = "注册后同账号手机才能看到这台 Mac。";
+"Resetting the token disconnects old clients." = "重置 token 会让旧客户端失效。";
+"Seeds are matched by phone Wi-Fi IP." = "seed 按手机 Wi-Fi IP 匹配。";
+"Updates never interrupt you." = "更新不会打断你当前的操作。";
+"Used by Wi-Fi sign-in and shared clipboard." = "用于无线连接验证与共享剪贴板。";
+"Using per-phone seeds." = "当前使用各手机对应的 seed。";
+"Wi-Fi Verification" = "Wi-Fi 验证方式";
+"Works locally without a vivo account." = "完全在本地网络工作，无需 vivo 账号。";

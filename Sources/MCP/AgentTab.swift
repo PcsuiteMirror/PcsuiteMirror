@@ -44,20 +44,22 @@ struct AgentTab: View {
                     }
                 }
                 if let err = mcp.lastError {
-                    Text(err).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    TipBanner(L("MCP server error"), details: err, kind: .error).tipFormRow()
                 }
+                TipBanner(L("Local AI agent access, protected by token."),
+                          details: L("Lets AI agents on this Mac (Claude Code, Codex, …) see and operate the connected phone through the Model Context Protocol: screenshots, taps and typing, phone files. Only programs on this Mac can connect, and only with the token below. With no mirror window open, an agent that uses the screen starts a background stream — the phone shows it is being cast — which stops 60 seconds after its last screen action."),
+                          kind: .info).tipFormRow()
             } header: {
                 Text(L("Agent (MCP) Service"))
-            } footer: {
-                Text(L("Lets AI agents on this Mac (Claude Code, Codex, …) see and operate the connected phone through the Model Context Protocol: screenshots, taps and typing, phone files. Only programs on this Mac can connect, and only with the token below. With no mirror window open, an agent that uses the screen starts a background stream — the phone shows it is being cast — which stops 60 seconds after its last screen action."))
             }
 
             Section {
                 Toggle(L("Allow renaming and deleting phone files"), isOn: $model.mcpAllowFileChanges)
+                TipBanner(L("Destructive file actions need permission."),
+                          details: L("Agents can always browse, download and upload files and create folders. A file deleted on the phone can't be restored from here. Clients read the list of tools when they connect, so reconnect them after changing this (in Claude Code: /mcp)."),
+                          kind: .warning).tipFormRow()
             } header: {
                 Text(L("Permissions"))
-            } footer: {
-                Text(L("Agents can always browse, download and upload files and create folders. A file deleted on the phone can't be restored from here. Clients read the list of tools when they connect, so reconnect them after changing this (in Claude Code: /mcp)."))
             }
 
             Section {
@@ -84,19 +86,25 @@ struct AgentTab: View {
                 } else {
                     Text(L("Can't read the access token from the keychain.")).foregroundStyle(.red)
                 }
+                TipBanner(L("Resetting the token disconnects old clients."),
+                          details: L("Clients send it as “Authorization: Bearer <token>”. Resetting it locks out every client until it is given the new one."),
+                          kind: .warning).tipFormRow()
             } header: {
                 Text(L("Token"))
-            } footer: {
-                Text(L("Clients send it as “Authorization: Bearer <token>”. Resetting it locks out every client until it is given the new one."))
             }
 
             Section {
-                snippetRow(L("Claude Code"), cliSnippet)
-                snippetRow(L("Generic JSON (mcpServers)"), jsonSnippet)
+                DisclosureGroup(L("Claude Code command")) {
+                    snippetContent(cliSnippet)
+                }
+                DisclosureGroup(L("Generic JSON (mcpServers)")) {
+                    snippetContent(jsonSnippet)
+                }
+                TipBanner(L("Other clients use the same URL and token header."),
+                          details: L("Other clients need the same URL and token header; see their documentation for the exact syntax."),
+                          kind: .info).tipFormRow()
             } header: {
                 Text(L("Client Configuration"))
-            } footer: {
-                Text(L("Other clients need the same URL and token header; see their documentation for the exact syntax."))
             }
 
             Section {
@@ -134,18 +142,18 @@ struct AgentTab: View {
         .formStyle(.grouped)
     }
 
-    @ViewBuilder private func snippetRow(_ title: String, _ snippet: String) -> some View {
+    @ViewBuilder private func snippetContent(_ snippet: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            Text(snippet)
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text(title)
                 Spacer()
                 Button(L("Copy")) { copy(snippet) }
             }
-            Text(snippet)
-                .font(.callout.monospaced())
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.top, 4)
     }
 
     /// Ask first: every configured client stops working until it gets the new token.

@@ -2,6 +2,7 @@
 PcsuiteMirror.xcodeproj/
 # build output
 build/
+build.noindex/
 DerivedData/
 # release artifacts (scripts/release.sh output)
 dist/

@@ -555,15 +555,12 @@ struct FileBrowserContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             pathBar
+            actionBar
             Divider()
             content
             Divider()
             statusBar
         }
-        .navigationTitle(model.breadcrumbs.last?.title ?? L("Phone Files"))
-        .navigationSubtitle(app.isConnected ? summary : L("Not connected"))
-        .toolbar { toolbar }
-        .searchable(text: $filter, placement: .toolbar, prompt: L("Filter current folder"))
         .onAppear {
             if model.files.isEmpty { model.reload() }
             if model.albums.isEmpty { model.reloadAlbums() }
@@ -615,56 +612,63 @@ struct FileBrowserContentView: View {
         deleteConfirmShown = true
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button { model.goBack() } label: { Label(L("Back"), systemImage: "chevron.left") }
-                .disabled(!model.canGoBack)
-                .help(L("Back"))
-                .keyboardShortcut("[")
-            Button { model.goForward() } label: { Label(L("Forward"), systemImage: "chevron.right") }
-                .disabled(!model.canGoForward)
-                .help(L("Forward"))
-                .keyboardShortcut("]")
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Picker(L("View"), selection: $viewMode) {
-                Image(systemName: "list.bullet").tag("list")
-                Image(systemName: "square.grid.2x2").tag("grid")
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 76)
-            Button { model.reload() } label: { Label(L("Refresh"), systemImage: "arrow.clockwise") }
-                .help(L("Refresh"))
+    private var actionBar: some View {
+        HStack(spacing: 12) {
+            iconButton(L("Refresh"), symbol: "arrow.clockwise", enabled: app.isConnected) { model.reload() }
                 .keyboardShortcut("r")
-                .disabled(!app.isConnected)
-            Button { promptNewFolder() } label: { Label(L("New Folder"), systemImage: "folder.badge.plus") }
-                .help(L("New Folder"))
+            iconButton(L("New Folder"), symbol: "folder.badge.plus", enabled: model.isFolderView && app.isConnected) { promptNewFolder() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
-                .disabled(!model.isFolderView || !app.isConnected)
-            Button { confirmDelete(selectedFiles) } label: { Label(L("Delete"), systemImage: "trash") }
-                .help(L("Delete"))
-                .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(selection.isEmpty || !app.isConnected)
-            Button { model.copyToPasteboard(selectedFiles) } label: { Label(L("Copy (paste in Finder)"), systemImage: "doc.on.doc") }
-                .help(L("Copy (paste in Finder)"))
-                .keyboardShortcut("c")
-                .disabled(selection.isEmpty || !app.isConnected)
-            Button { model.downloadToFolder(selectedFiles) } label: { Label(L("Download…"), systemImage: "arrow.down.circle") }
-                .help(L("Download to a chosen folder…"))
-                .disabled(selection.isEmpty || !app.isConnected)
-            Button { model.pickAndUpload() } label: { Label(L("Send Files"), systemImage: "square.and.arrow.up") }
-                .help(model.place.uploadDir == nil ? L("Choose a folder to upload into") : L("Upload to this folder…"))
-                .keyboardShortcut("u", modifiers: [.command, .shift])
-                .disabled(model.place.uploadDir == nil || !app.isConnected)
-            Button { showTransferPanel.toggle() } label: {
-                Label(L("Transfers"), systemImage: app.transfers.activeCount > 0 ? "arrow.triangle.2.circlepath.circle" : "arrow.up.arrow.down")
+            iconButton(L("Copy (paste in Finder)"), symbol: "doc.on.doc", enabled: !selection.isEmpty && app.isConnected) {
+                model.copyToPasteboard(selectedFiles)
             }
-            .help(L("Show or hide transfers"))
+            .keyboardShortcut("c")
+            iconButton(L("Download to a chosen folder…"), symbol: "arrow.down.circle", enabled: !selection.isEmpty && app.isConnected) {
+                model.downloadToFolder(selectedFiles)
+            }
+            Button { model.pickAndUpload() } label: {
+                Label(L("Send Files"), systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .keyboardShortcut("u", modifiers: [.command, .shift])
+            .disabled(model.place.uploadDir == nil || !app.isConnected)
+            .help(model.place.uploadDir == nil ? L("Choose a folder to upload into") : L("Upload to this folder…"))
+
+            Spacer(minLength: 8)
+
+            iconButton(L("Delete"), symbol: "trash", enabled: !selection.isEmpty && app.isConnected) {
+                confirmDelete(selectedFiles)
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+            iconButton(L("Transfers"), symbol: app.transfers.activeCount > 0 ? "arrow.triangle.2.circlepath.circle" : "arrow.up.arrow.down",
+                       enabled: true) { showTransferPanel.toggle() }
         }
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(.bar)
+    }
+
+    private func iconButton(_ help: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(width: 20, height: 20) }
+            .buttonStyle(.borderless)
+            .disabled(!enabled)
+            .help(help)
+            .accessibilityLabel(help)
     }
 
     private var pathBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 8) {
+            Button { model.goBack() } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(.borderless)
+                .disabled(!model.canGoBack)
+                .help(L("Back"))
+                .keyboardShortcut("[")
+            Button { model.goForward() } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(.borderless)
+                .disabled(!model.canGoForward)
+                .help(L("Forward"))
+                .keyboardShortcut("]")
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     ForEach(Array(model.breadcrumbs.enumerated()), id: \.offset) { i, crumb in
@@ -682,15 +686,36 @@ struct FileBrowserContentView: View {
                     }
                 }
             }
+
             Spacer(minLength: 8)
-            if !filter.isEmpty {
-                Text(String(format: L("%lld of %lld shown"), shown.count, model.files.count))
+
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                TextField(L("Filter current folder"), text: $filter)
+                    .textFieldStyle(.plain)
+                if !filter.isEmpty {
+                    Button { filter = "" } label: {
+                        Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
+            .padding(.horizontal, 8)
+            .frame(width: 186, height: 24)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+
+            Picker(L("View"), selection: $viewMode) {
+                Image(systemName: "list.bullet").tag("list")
+                Image(systemName: "square.grid.2x2").tag("grid")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 72)
         }
         .padding(.horizontal, 12)
-        .frame(height: 32)
+        .frame(height: 40)
         .background(.bar)
     }
 
@@ -733,28 +758,36 @@ struct FileBrowserContentView: View {
 
     @ViewBuilder private var content: some View {
         if !app.isConnected {
-            VStack(spacing: 12) {
-                ContentUnavailableViewCompat(
-                    title: L("Phone not connected"),
-                    symbol: "iphone.slash",
-                    detail: L("Connect a phone to browse and send files.")
-                )
-                Button(L("Connect Phone")) {
-                    app.requestMainWindow(page: "connect")
+            List {}
+                .listStyle(.inset)
+                .overlay {
+                    VStack(spacing: 12) {
+                        ContentUnavailableViewCompat(
+                            title: L("Phone not connected"),
+                            symbol: "iphone.slash",
+                            detail: L("Connect a phone to browse and send files.")
+                        )
+                        Button(L("Connect Phone")) {
+                            app.requestMainWindow(page: "connect")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding()
                 }
-                .buttonStyle(.borderedProminent)
-            }
         } else if let error = model.error, model.files.isEmpty {
-            VStack(spacing: 12) {
-                TipBanner(L("Couldn't load this folder"), details: error, kind: .error)
-                    .frame(maxWidth: 520)
-                HStack {
-                    Button(L("Retry")) { model.reload() }
-                    if model.canGoBack { Button(L("Go Back")) { model.goBack() } }
+            List {}
+                .listStyle(.inset)
+                .overlay {
+                    VStack(spacing: 12) {
+                        TipBanner(L("Couldn't load this folder"), details: error, kind: .error)
+                            .frame(maxWidth: 520)
+                        HStack {
+                            Button(L("Retry")) { model.reload() }
+                            if model.canGoBack { Button(L("Go Back")) { model.goBack() } }
+                        }
+                    }
+                    .padding()
                 }
-            }
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
                 Group {
