@@ -6,9 +6,14 @@ import AppKit
 struct MenuContent: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var updater = UpdaterService.shared
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        Button(L("Open Main Window")) {
+            model.requestMainWindow(page: model.isConnected ? "browser" : "connect")
+        }
+        .keyboardShortcut("o", modifiers: [.command, .shift])
+
+        Divider()
         // The status line. A failure is a row that copies its full text: the
         // row itself says only that it failed (a menu is as wide as its widest
         // row, and a core error runs to a full sentence), and a banner can't be
@@ -112,13 +117,12 @@ struct MenuContent: View {
             // their addresses come from the account list above.
             if model.serverlessMode {
                 Menu(L("New Connect")) {
-                    Button(L("Pair new device (QR)…")) { model.pairQR() }
+                    Button(L("Pair new device (QR)…")) {
+                        model.requestMainWindow(sheet: .pairing(.qr))
+                    }
                     Button(L("Connect over USB")) { model.connectUSB() }
                     Button(L("Connect over Wi-Fi…")) {
-                        if let ip = promptForIP(default: model.lanIP) {
-                            let t = ip.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !t.isEmpty { model.lanIP = t; model.connectLAN() }
-                        }
+                        model.requestMainWindow(sheet: .pairing(.ip))
                     }
                 }
             }
@@ -182,10 +186,11 @@ struct MenuContent: View {
                 Text("\(L("Storage")) \(info.storageSummary)")
             }
             Button(L("Browse Phone Files…")) {
-                openWindow(id: FileBrowserView.windowID)
-                NSApp.activate(ignoringOtherApps: true)
+                model.requestMainWindow(page: "browser")
             }
-            Button(L("Send Files to Phone…")) { model.pushFiles(pickFilesToSend()) }
+            Button(L("Send Files to Phone…")) {
+                model.requestMainWindow(sheet: .sendFiles)
+            }
             // The phone refuses whole-device backup over Wi-Fi; say so rather
             // than hide the row.
             if model.connectedOverUSB {

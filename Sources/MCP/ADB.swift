@@ -70,6 +70,29 @@ enum ADB {
         let product: String
     }
 
+    struct DeviceSummary {
+        var ready: Int
+        var unauthorized: Int
+        var other: Int
+    }
+
+    /// Counts every line of `adb devices` by state, including `unauthorized` rows
+    /// that `devices()` intentionally leaves out.
+    static func deviceSummary() throws -> DeviceSummary {
+        let text = try run(["devices"], timeout: 10)
+        var summary = DeviceSummary(ready: 0, unauthorized: 0, other: 0)
+        for line in text.split(separator: "\n").dropFirst() {
+            let f = line.split(whereSeparator: { $0 == "\t" || $0 == " " })
+            guard f.count >= 2 else { continue }
+            switch f[1] {
+            case "device": summary.ready += 1
+            case "unauthorized": summary.unauthorized += 1
+            default: summary.other += 1
+            }
+        }
+        return summary
+    }
+
     static func devices() throws -> [Device] {
         try run(["devices", "-l"], timeout: 10).split(separator: "\n").dropFirst().compactMap { line in
             let f = line.split(whereSeparator: { $0 == "\t" || $0 == " " })

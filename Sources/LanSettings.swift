@@ -134,7 +134,7 @@ enum PreferencesTab: Int, CaseIterable {
     }
     var height: CGFloat {
         switch self {
-        case .general: return 420
+        case .general: return 500
         case .mirroring: return 470
         case .notifications: return 300
         case .identity: return 540
@@ -160,6 +160,7 @@ enum PreferencesTab: Int, CaseIterable {
 struct GeneralTab: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var updater = UpdaterService.shared
+    @State private var receiveFolder = Store.fileSaveDir
 
     var body: some View {
         Form {
@@ -188,6 +189,23 @@ struct GeneralTab: View {
             }
 
             Section {
+                HStack {
+                    TextField(L("Receive folder"), text: $receiveFolder)
+                        .onChange(of: receiveFolder) { Store.fileSaveDir = $0 }
+                    Button(L("Choose…")) { chooseReceiveFolder() }
+                }
+                Button(L("Open Receive Folder")) {
+                    try? FileManager.default.createDirectory(atPath: receiveFolder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(URL(fileURLWithPath: receiveFolder))
+                }
+                TipBanner(L("New folder applies after restarting the app."),
+                          details: L("Background receivers for EasyShare and cloud transfer are started with the saved folder. Restart PcsuiteMirror to use the new folder for every incoming path."),
+                          kind: .info)
+            } header: {
+                Text(L("File Transfers"))
+            }
+
+            Section {
                 Toggle(L("Automatically check for updates"),
                        isOn: Binding(get: { updater.autoCheck }, set: { updater.setAutoCheck($0) }))
                 LabeledContent(L("Current version"),
@@ -208,6 +226,20 @@ struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func chooseReceiveFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: receiveFolder)
+        panel.prompt = L("Choose")
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            receiveFolder = url.path
+            Store.fileSaveDir = url.path
+        }
     }
 
     /// Ask first: this signs the account out and forgets every phone, and

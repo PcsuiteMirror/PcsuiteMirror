@@ -3,20 +3,17 @@ import AppKit
 import CryptoKit
 import UniformTypeIdentifiers
 
-// Browse the connected phone's files: list folders and media categories, show
-// thumbnails, and get files out — download to a folder, ⌘C for Finder paste, or
-// drag rows straight onto Finder. Files dropped onto a folder view go up to it.
-// Everything rides the session's mdfs HTTP plane (see pcsuite-core `mdfs.rs`),
-// so it works alongside mirroring and clipboard sync.
+// Phone file browsing rides the session's mdfs HTTP plane (pcsuite-core mdfs.rs).
+// FileBrowserModel handles listings and phone-side file operations; all download
+// and upload queue state lives in AppModel.transfers so closing or navigating
+// away from the window never hides an active transfer.
 
-/// One row of a phone listing, decoded from the core's JSON.
 struct PhoneFile: Identifiable, Hashable, Decodable {
     let name: String
     let path: String
     let size: UInt64
     let isDir: Bool
     let mime: String
-    /// Modification time, epoch ms (0 = unknown).
     let date: Int64
     let duration: Int64
 
@@ -27,7 +24,6 @@ struct PhoneFile: Identifiable, Hashable, Decodable {
         if isDir { return .folder }
         return UTType(filenameExtension: ext) ?? .data
     }
-    /// Whether the phone can make a thumbnail for it (photos and videos).
     var hasThumbnail: Bool { !isDir && (type.conforms(to: .image) || type.conforms(to: .movie)) }
 }
 
@@ -36,7 +32,6 @@ private struct PhoneListing: Decodable {
     let entries: [PhoneFile]
 }
 
-/// A photo album from the phone's gallery.
 struct PhoneAlbum: Hashable, Decodable, Identifiable {
     let keyId: String
     let name: String
@@ -47,7 +42,6 @@ struct PhoneAlbum: Hashable, Decodable, Identifiable {
     var id: String { keyId }
 }
 
-/// A place in the sidebar: a folder to browse, a media category, or an album.
 enum BrowserPlace: Hashable {
     case folder(String)
     case category(String)
@@ -56,27 +50,26 @@ enum BrowserPlace: Hashable {
     static let storageRoot = "/"
     static let storagePrefix = "/storage/emulated/0"
 
-    /// Where uploads land for this place; nil when it isn't a folder.
     var uploadDir: String? {
         guard case .folder(let dir) = self else { return nil }
         return dir == Self.storageRoot ? Self.storagePrefix + "/" : dir
     }
 }
 
-private struct SidebarItem: Identifiable {
+struct SidebarItem: Identifiable {
     let place: BrowserPlace
     let title: String
     let symbol: String
     var id: BrowserPlace { place }
 }
 
-private let locationItems = [
-    SidebarItem(place: .folder(BrowserPlace.storageRoot), title: L("Phone Storage"), symbol: "iphone"),
+let locationItems = [
+    SidebarItem(place: .folder(BrowserPlace.storageRoot), title: L("Phone Storage"), symbol: "internaldrive"),
     SidebarItem(place: .folder(BrowserPlace.storagePrefix + "/DCIM/Camera"), title: L("Camera"), symbol: "camera"),
     SidebarItem(place: .folder(BrowserPlace.storagePrefix + "/Download"), title: L("Downloads"), symbol: "arrow.down.circle"),
 ]
 
-private let categoryItems = [
+let categoryItems = [
     SidebarItem(place: .category("recent"), title: L("Recent"), symbol: "clock"),
     SidebarItem(place: .category("image"), title: L("Photos"), symbol: "photo"),
     SidebarItem(place: .category("video"), title: L("Videos"), symbol: "film"),
@@ -94,28 +87,34 @@ final class FileBrowserModel: ObservableObject {
     @Published private(set) var albums: [PhoneAlbum] = []
     @Published private(set) var loading = false
     @Published private(set) var error: String?
-    @Published private(set) var transfers: [FileTransfer] = []
-    @Published var uploading = 0
 
     private var backStack: [BrowserPlace] = []
     private var forwardStack: [BrowserPlace] = []
     private var loadGen = 0
-    private var pollTimer: Timer?
 
     let thumbnails: ThumbnailStore
 
     init(app: AppModel) {
         self.app = app
         self.thumbnails = ThumbnailStore(session: { [weak app] in app?.fileSession() })
-        purgeOldTransfers()
+        purgeOldScratch()
     }
 
     var canGoBack: Bool { !backStack.isEmpty }
     var canGoForward: Bool { !forwardStack.isEmpty }
+    var isFolderView: Bool { place.uploadDir != nil }
 
     func go(_ to: BrowserPlace) {
         guard to != place else { return }
         backStack.append(place)
+        forwardStack.removeAll()
+        place = to
+        reload()
+    }
+
+    func selectPlace(_ to: BrowserPlace) {
+        guard to != place else { reload(); return }
+        backStack.removeAll()
         forwardStack.removeAll()
         place = to
         reload()
@@ -136,11 +135,9 @@ final class FileBrowserModel: ObservableObject {
     }
 
     func open(_ file: PhoneFile) {
-        if file.isDir { go(.folder(file.path)) } else { download([file]) }
+        if file.isDir { go(.folder(file.path)) } else { downloadAndOpen([file]) }
     }
 
-    /// Fetch the current place again, every page of it. A newer reload makes an
-    /// older one's result land nowhere.
     func reload() {
         loadGen += 1
         let gen = loadGen
@@ -162,13 +159,13 @@ final class FileBrowserModel: ObservableObject {
                 case .success(let rows): self.files = rows
                 case .failure(let e):
                     self.files = []
-                    self.error = e.localizedDescription
+                    self.error = ffiMessage(e)
                 }
             }
         }
     }
 
-    /// Refresh the album list in the sidebar.
+
     func reloadAlbums() {
         guard let session = app.fileSession() else {
             albums = []
@@ -204,6 +201,14 @@ final class FileBrowserModel: ObservableObject {
                 page += 1
                 if listing.entries.isEmpty || UInt64(rows.count) >= listing.total { break }
             }
+            if dir == BrowserPlace.storageRoot {
+                let virtualShortcuts = [
+                    BrowserPlace.storagePrefix + "/我的文档",
+                    BrowserPlace.storagePrefix + "/下载",
+                    BrowserPlace.storagePrefix + "/音乐",
+                ]
+                rows.removeAll { virtualShortcuts.contains($0.path) }
+            }
             return rows
         }
     }
@@ -212,10 +217,7 @@ final class FileBrowserModel: ObservableObject {
         try JSONDecoder().decode(PhoneListing.self, from: Data(json.utf8))
     }
 
-    // MARK: Breadcrumbs
-
-    /// `(title, place)` from the storage root down to the current folder.
-    var breadcrumbs: [(String, BrowserPlace)] {
+    var breadcrumbs: [(title: String, place: BrowserPlace)] {
         switch place {
         case .category(let kind):
             let title = categoryItems.first { $0.place == .category(kind) }?.title ?? kind
@@ -223,8 +225,11 @@ final class FileBrowserModel: ObservableObject {
         case .album(let album):
             return [(album.name, place)]
         case .folder(let dir):
-            var crumbs: [(String, BrowserPlace)] = [(L("Phone Storage"), .folder(BrowserPlace.storageRoot))]
-            guard dir != BrowserPlace.storageRoot else { return crumbs }
+            let rootCrumb: (title: String, place: BrowserPlace) = (L("Phone Storage"), .folder(BrowserPlace.storageRoot))
+            if dir == BrowserPlace.storageRoot || dir == BrowserPlace.storagePrefix {
+                return [rootCrumb]
+            }
+            var crumbs: [(title: String, place: BrowserPlace)] = [rootCrumb]
             var base = ""
             var rest = dir
             if dir.hasPrefix(BrowserPlace.storagePrefix + "/") {
@@ -241,8 +246,15 @@ final class FileBrowserModel: ObservableObject {
 
     // MARK: Downloads
 
-    /// Ask where, then download there and show the result in Finder.
-    func download(_ files: [PhoneFile]) {
+    var defaultDownloadDir: URL {
+        if let p = UserDefaults.standard.string(forKey: Self.lastDownloadDirKey) {
+            return URL(fileURLWithPath: p)
+        }
+        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory())
+    }
+
+    func downloadToFolder(_ files: [PhoneFile]) {
         guard !files.isEmpty else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -250,22 +262,24 @@ final class FileBrowserModel: ObservableObject {
         panel.canCreateDirectories = true
         panel.prompt = L("Download")
         panel.message = String(format: L("Download %lld item(s) from the phone to:"), files.count)
-        panel.directoryURL = Self.lastDownloadDir
+        panel.directoryURL = defaultDownloadDir
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let dir = panel.url else { return }
-        Self.lastDownloadDir = dir
-        start(files, into: dir, purpose: .save)
+        UserDefaults.standard.set(dir.path, forKey: Self.lastDownloadDirKey)
+        app.transfers.startDownload(files, into: dir, action: .save, origin: .fileBrowser)
     }
 
-    /// Download into a scratch folder, then put the files on the pasteboard so a
-    /// Finder ⌘V pastes them.
+    func downloadAndOpen(_ files: [PhoneFile]) {
+        guard !files.isEmpty else { return }
+        let dir = defaultDownloadDir
+        app.transfers.startDownload(files, into: dir, action: .open, origin: .fileBrowser)
+    }
+
     func copyToPasteboard(_ files: [PhoneFile]) {
         guard !files.isEmpty else { return }
-        start(files, into: Self.newScratchDir(), purpose: .pasteboard)
+        app.transfers.startDownload(files, into: Self.newScratchDir(), action: .pasteboard, origin: .copyToFinder)
     }
 
-    /// A drag source for one row: Finder asks for the file when it's dropped,
-    /// and gets it once the download finishes.
     func dragProvider(_ file: PhoneFile) -> NSItemProvider {
         let provider = NSItemProvider()
         provider.suggestedName = file.displayName
@@ -278,54 +292,20 @@ final class FileBrowserModel: ObservableObject {
                     completion(nil, false, FileBrowserError(L("The file browser was closed.")))
                     return
                 }
-                self.start([file], into: Self.newScratchDir(), purpose: .drag(progress, { url, err in
-                    completion(url, false, err)
-                }))
+                let dir = Self.newScratchDir()
+                self.app.transfers.startDownload(
+                    [file], into: dir,
+                    action: .drag(progress, { url, err in completion(url, false, err) }),
+                    origin: .dragToFinder
+                )
             }
             return progress
         }
         return provider
     }
 
-    private func start(_ files: [PhoneFile], into dir: URL, purpose: FileTransfer.Purpose) {
-        guard let session = app.fileSession() else {
-            purpose.fail(FileBrowserError(L("Phone not connected.")))
-            return
-        }
-        let items: [[String: Any]] = files.map { ["path": $0.path, "isDir": $0.isDir, "size": $0.size] }
-        let json = (try? JSONSerialization.data(withJSONObject: items)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        let title = files.count == 1 ? files[0].displayName : String(format: L("%lld items"), files.count)
-        let transfer = FileTransfer(title: title, total: 0, purpose: purpose)
-        transfers.append(transfer)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            // Folders list as size 0; ask the phone so the progress bar has an end.
-            // A folder it can't size leaves the total unknown (a spinner).
-            var total: UInt64 = 0
-            var known = true
-            for f in files {
-                if f.isDir {
-                    let size = session.directory_size(RustString(f.path))
-                    if size == 0 { known = false }
-                    total += size
-                } else {
-                    total += f.size
-                }
-            }
-            // Resolving the phone's device id can take a moment on a fresh session.
-            let handle = session.start_download(RustString(json), RustString(dir.path))
-            DispatchQueue.main.async {
-                transfer.total = known ? total : 0
-                transfer.progress?.totalUnitCount = Int64(max(total, 1))
-                transfer.handle = handle
-                self?.startPolling()
-            }
-        }
-    }
+    // MARK: Phone-side changes
 
-    // MARK: Changes on the phone
-
-    /// Run one phone-side change off the main thread, then refresh. A failure
-    /// shows in the path bar.
     private func change(_ what: String, _ body: @escaping (PcSession) throws -> Void) {
         guard let session = app.fileSession() else {
             error = L("Phone not connected.")
@@ -372,89 +352,17 @@ final class FileBrowserModel: ObservableObject {
         }
     }
 
-    /// A trimmed name with no path separator, or nil when it can't be a name.
     private static func validName(_ raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return nil }
         return name
     }
 
-    /// Whether files here are real folder contents that can be renamed or
-    /// created — categories and albums are views across folders.
-    var isFolderView: Bool { place.uploadDir != nil }
-
-    func cancel(_ transfer: FileTransfer) {
-        transfer.handle?.cancel()
-    }
-
-    func dismiss(_ transfer: FileTransfer) {
-        transfers.removeAll { $0 === transfer }
-    }
-
-    private func startPolling() {
-        guard pollTimer == nil else { return }
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            self?.poll()
-        }
-    }
-
-    private func poll() {
-        var running = false
-        for t in transfers where t.state == .running {
-            guard let handle = t.handle else { running = true; continue }
-            guard let status = try? JSONSerialization.jsonObject(with: Data(handle.status().toString().utf8)) as? [String: Any] else {
-                continue
-            }
-            t.bytes = (status["bytes"] as? NSNumber)?.uint64Value ?? t.bytes
-            t.progress?.completedUnitCount = Int64(t.bytes)
-            switch status["state"] as? String {
-            case "done":
-                let paths = (status["paths"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
-                finish(t, paths: paths)
-            case "failed":
-                t.state = .failed
-                t.error = status["error"] as? String ?? ""
-                t.purpose.fail(FileBrowserError(t.error))
-                log("file browser: download failed: \(t.error)")
-            case "cancelled":
-                t.state = .cancelled
-                t.purpose.fail(FileBrowserError(L("Cancelled")))
-                transfers.removeAll { $0 === t }
-            default:
-                running = true
-            }
-        }
-        objectWillChange.send()
-        if !running {
-            pollTimer?.invalidate()
-            pollTimer = nil
-        }
-    }
-
-    private func finish(_ t: FileTransfer, paths: [URL]) {
-        t.state = .done
-        switch t.purpose {
-        case .save:
-            NSWorkspace.shared.activateFileViewerSelecting(paths)
-        case .pasteboard:
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.writeObjects(paths as [NSURL])
-        case .drag(_, let completion):
-            completion(paths.first, nil)
-        }
-        // A finished row lingers briefly so the user sees it land.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-            self?.transfers.removeAll { $0 === t }
-        }
-    }
-
     // MARK: Uploads
 
-    func upload(_ urls: [URL]) {
+    func upload(_ urls: [URL], origin: TransferOrigin = .dragDrop) {
         guard let dir = place.uploadDir, !urls.isEmpty else { return }
-        uploading += 1
-        app.pushFiles(urls, phoneDir: dir)
+        app.pushFiles(urls, phoneDir: dir, origin: origin)
     }
 
     func pickAndUpload() {
@@ -465,30 +373,11 @@ final class FileBrowserModel: ObservableObject {
         panel.prompt = L("Upload")
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK else { return }
-        upload(panel.urls)
+        upload(panel.urls, origin: .fileBrowser)
     }
-
-    /// A push finished: refresh if we were waiting on one.
-    func pushFinished() {
-        guard uploading > 0 else { return }
-        uploading -= 1
-        reload()
-    }
-
-    // MARK: Scratch space
 
     private static let lastDownloadDirKey = "fileBrowser.downloadDir"
 
-    private static var lastDownloadDir: URL {
-        get {
-            if let p = UserDefaults.standard.string(forKey: lastDownloadDirKey) { return URL(fileURLWithPath: p) }
-            return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-                ?? FileManager.default.homeDirectoryForCurrentUser
-        }
-        set { UserDefaults.standard.set(newValue.path, forKey: lastDownloadDirKey) }
-    }
-
-    /// Where copies and drags download to before the pasteboard/Finder takes them.
     private static var scratchRoot: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
         return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "PcsuiteMirror")
@@ -499,8 +388,7 @@ final class FileBrowserModel: ObservableObject {
         scratchRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
     }
 
-    /// Scratch downloads older than a day have long been pasted or dropped.
-    private func purgeOldTransfers() {
+    private func purgeOldScratch() {
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-86_400)
         guard let dirs = try? fm.contentsOfDirectory(at: Self.scratchRoot, includingPropertiesForKeys: [.creationDateKey]) else { return }
@@ -517,49 +405,8 @@ struct FileBrowserError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// One download, as the status bar shows it.
-final class FileTransfer: Identifiable {
-    enum State { case running, done, failed, cancelled }
-    enum Purpose {
-        /// Downloaded into a folder the user picked; reveal when done.
-        case save
-        /// For ⌘C: put the files on the pasteboard when done.
-        case pasteboard
-        /// For a drag onto Finder: report back to the drop.
-        case drag(Progress, (URL?, Error?) -> Void)
-
-        var progress: Progress? {
-            if case .drag(let p, _) = self { return p }
-            return nil
-        }
-
-        func fail(_ error: Error) {
-            if case .drag(_, let completion) = self { completion(nil, error) }
-        }
-    }
-
-    let title: String
-    /// Summed size, or 0 while unknown.
-    var total: UInt64
-    let purpose: Purpose
-    var handle: PcDownload?
-    var bytes: UInt64 = 0
-    var state = State.running
-    var error = ""
-
-    var progress: Progress? { purpose.progress }
-
-    init(title: String, total: UInt64, purpose: Purpose) {
-        self.title = title
-        self.total = total
-        self.purpose = purpose
-    }
-}
-
 // MARK: - Thumbnails
 
-/// Phone thumbnails, cached on disk by path + size + date so a changed file gets
-/// a fresh one. Requests from rows scrolling into view are batched into one call.
 final class ThumbnailStore: ObservableObject {
     @Published private(set) var images: [String: NSImage] = [:]
 
@@ -580,7 +427,6 @@ final class ThumbnailStore: ObservableObject {
         self.session = session
     }
 
-    /// Main thread. Loads from disk, or queues a fetch.
     func request(_ file: PhoneFile) {
         guard file.hasThumbnail, !requested.contains(file.path) else { return }
         requested.insert(file.path)
@@ -594,7 +440,6 @@ final class ThumbnailStore: ObservableObject {
         flushScheduled = false
         let batch = pending
         pending.removeAll()
-        // Taken here, on main, where the app's connection state lives.
         let s = session()
         queue.async { [weak self] in self?.load(batch, session: s) }
     }
@@ -618,7 +463,6 @@ final class ThumbnailStore: ObservableObject {
         }
         publish(found)
         guard !missing.isEmpty, let s = session else {
-            // Not connected: forget these so they're asked for after a reconnect.
             DispatchQueue.main.async { [weak self] in
                 missing.forEach { self?.requested.remove($0.path) }
             }
@@ -638,7 +482,6 @@ final class ThumbnailStore: ObservableObject {
                 _ = try s.fetch_thumbnails(paths, outs)
             } catch {
                 log("thumbnails: \(ffiMessage(error))")
-                // Let these be asked for again next time the rows show.
                 DispatchQueue.main.async { [weak self] in
                     chunk.forEach { self?.requested.remove($0.path) }
                 }
@@ -649,7 +492,6 @@ final class ThumbnailStore: ObservableObject {
                 if let img = NSImage(contentsOf: out) {
                     got[f.path] = img
                 } else {
-                    // The phone has none for it (e.g. an unsupported format); don't ask again.
                     fm.createFile(atPath: out.appendingPathExtension("none").path, contents: nil)
                 }
             }
@@ -665,71 +507,74 @@ final class ThumbnailStore: ObservableObject {
     }
 }
 
-// MARK: - Views
+// MARK: - File browser content (embedded in MainWindowView)
 
-struct FileBrowserView: View {
+struct FileBrowserContentView: View {
     @ObservedObject var app: AppModel
-    @StateObject private var model: FileBrowserModel
+    @ObservedObject var model: FileBrowserModel
+    @Binding var showTransferPanel: Bool
+
+    private enum SortField { case name, size, date }
+
     @State private var selection = Set<PhoneFile.ID>()
-    @State private var sortOrder = [KeyPathComparator(\PhoneFile.displayName, comparator: .localizedStandard)]
+    @State private var sortField: SortField = .name
+    @State private var sortAscending = true
     @State private var filter = ""
+    @AppStorage("fileBrowser.viewMode") private var viewMode = "list"
     @State private var dropTargeted = false
-    // The name prompt: shown for a new folder (renaming == nil) or a rename.
     @State private var namePromptShown = false
     @State private var renaming: PhoneFile?
     @State private var nameText = ""
     @State private var pendingDelete: [PhoneFile] = []
     @State private var deleteConfirmShown = false
-    // Sidebar groups the user folded away stay folded across launches, as in Finder.
-    @AppStorage("fileBrowser.sidebar.locations") private var locationsExpanded = true
-    @AppStorage("fileBrowser.sidebar.categories") private var categoriesExpanded = true
-    @AppStorage("fileBrowser.sidebar.albums") private var albumsExpanded = true
-
-    init(app: AppModel) {
-        self.app = app
-        _model = StateObject(wrappedValue: FileBrowserModel(app: app))
-    }
 
     private var shown: [PhoneFile] {
         let q = filter.trimmingCharacters(in: .whitespaces)
         let rows = q.isEmpty ? model.files : model.files.filter { $0.displayName.localizedCaseInsensitiveContains(q) }
-        let sorted = rows.sorted(using: sortOrder)
-        // Folders stay on top, whatever the column sort.
-        return sorted.filter(\.isDir) + sorted.filter { !$0.isDir }
+        return rows.filter(\.isDir).sorted(by: sortBefore) + rows.filter { !$0.isDir }.sorted(by: sortBefore)
+    }
+
+    private func sortBefore(_ a: PhoneFile, _ b: PhoneFile) -> Bool {
+        switch sortField {
+        case .name:
+            let order = a.displayName.localizedStandardCompare(b.displayName)
+            if order == .orderedSame { return a.path < b.path }
+            return sortAscending ? order == .orderedAscending : order == .orderedDescending
+        case .size:
+            if a.size != b.size { return sortAscending ? a.size < b.size : a.size > b.size }
+        case .date:
+            if a.date != b.date { return sortAscending ? a.date < b.date : a.date > b.date }
+        }
+        return a.displayName.localizedStandardCompare(b.displayName) == .orderedAscending
     }
 
     private var selectedFiles: [PhoneFile] {
         model.files.filter { selection.contains($0.id) }
     }
 
-    static let windowID = "phone-files"
-
     var body: some View {
-        NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 260)
-        } detail: {
-            VStack(spacing: 0) {
-                content
-                Divider()
-                pathBar
-            }
-            .navigationTitle(model.breadcrumbs.last?.0 ?? L("Phone Files"))
-            .navigationSubtitle(app.isConnected ? summary : "")
-            .toolbar { toolbar }
-            .searchable(text: $filter, placement: .toolbar, prompt: L("Filter"))
+        VStack(spacing: 0) {
+            pathBar
+            Divider()
+            content
+            Divider()
+            statusBar
         }
-        .frame(minWidth: 720, minHeight: 420)
+        .navigationTitle(model.breadcrumbs.last?.title ?? L("Phone Files"))
+        .navigationSubtitle(app.isConnected ? summary : L("Not connected"))
+        .toolbar { toolbar }
+        .searchable(text: $filter, placement: .toolbar, prompt: L("Filter current folder"))
         .onAppear {
-            model.reload()
-            model.reloadAlbums()
+            if model.files.isEmpty { model.reload() }
+            if model.albums.isEmpty { model.reloadAlbums() }
         }
         .onChange(of: app.isConnected) { _ in
             selection.removeAll()
             model.reload()
             model.reloadAlbums()
         }
-        .onChange(of: app.pushGeneration) { _ in model.pushFinished() }
+        .onChange(of: app.pushGeneration) { _ in model.reload() }
+        .onChange(of: model.place) { _ in selection.removeAll() }
         .alert(renaming == nil ? L("New Folder") : L("Rename"), isPresented: $namePromptShown) {
             TextField(L("Name"), text: $nameText)
             Button(renaming == nil ? L("Create") : L("Rename")) {
@@ -770,32 +615,6 @@ struct FileBrowserView: View {
         deleteConfirmShown = true
     }
 
-    private var sidebar: some View {
-        List(selection: Binding(get: { model.place }, set: { if let p = $0 { model.go(p) } })) {
-            // The phone's own name heads its locations, as a mounted volume would.
-            SidebarSection(title: app.lastDevice?.displayName ?? L("Locations"), expanded: $locationsExpanded) {
-                ForEach(locationItems) { item in
-                    Label(item.title, systemImage: item.symbol).tag(item.place)
-                }
-            }
-            SidebarSection(title: L("Categories"), expanded: $categoriesExpanded) {
-                ForEach(categoryItems) { item in
-                    Label(item.title, systemImage: item.symbol).tag(item.place)
-                }
-            }
-            if !model.albums.isEmpty {
-                SidebarSection(title: L("Albums"), expanded: $albumsExpanded) {
-                    ForEach(model.albums) { album in
-                        Label(album.name, systemImage: "photo.on.rectangle")
-                            .badge(Int(album.count))
-                            .tag(BrowserPlace.album(album))
-                    }
-                }
-            }
-        }
-        .listStyle(.sidebar)
-    }
-
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button { model.goBack() } label: { Label(L("Back"), systemImage: "chevron.left") }
@@ -808,6 +627,12 @@ struct FileBrowserView: View {
                 .keyboardShortcut("]")
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            Picker(L("View"), selection: $viewMode) {
+                Image(systemName: "list.bullet").tag("list")
+                Image(systemName: "square.grid.2x2").tag("grid")
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 76)
             Button { model.reload() } label: { Label(L("Refresh"), systemImage: "arrow.clockwise") }
                 .help(L("Refresh"))
                 .keyboardShortcut("r")
@@ -819,134 +644,293 @@ struct FileBrowserView: View {
             Button { confirmDelete(selectedFiles) } label: { Label(L("Delete"), systemImage: "trash") }
                 .help(L("Delete"))
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(selection.isEmpty)
-            Button { model.pickAndUpload() } label: { Label(L("Upload"), systemImage: "square.and.arrow.up") }
-                .help(L("Upload to this folder…"))
-                .disabled(model.place.uploadDir == nil || !app.isConnected)
+                .disabled(selection.isEmpty || !app.isConnected)
             Button { model.copyToPasteboard(selectedFiles) } label: { Label(L("Copy (paste in Finder)"), systemImage: "doc.on.doc") }
                 .help(L("Copy (paste in Finder)"))
                 .keyboardShortcut("c")
-                .disabled(selection.isEmpty)
-            Button { model.download(selectedFiles) } label: { Label(L("Download…"), systemImage: "arrow.down.circle") }
-                .help(L("Download…"))
-                .keyboardShortcut("s")
-                .disabled(selection.isEmpty)
+                .disabled(selection.isEmpty || !app.isConnected)
+            Button { model.downloadToFolder(selectedFiles) } label: { Label(L("Download…"), systemImage: "arrow.down.circle") }
+                .help(L("Download to a chosen folder…"))
+                .disabled(selection.isEmpty || !app.isConnected)
+            Button { model.pickAndUpload() } label: { Label(L("Send Files"), systemImage: "square.and.arrow.up") }
+                .help(model.place.uploadDir == nil ? L("Choose a folder to upload into") : L("Upload to this folder…"))
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .disabled(model.place.uploadDir == nil || !app.isConnected)
+            Button { showTransferPanel.toggle() } label: {
+                Label(L("Transfers"), systemImage: app.transfers.activeCount > 0 ? "arrow.triangle.2.circlepath.circle" : "arrow.up.arrow.down")
+            }
+            .help(L("Show or hide transfers"))
         }
     }
 
-    /// Finder-style path bar along the bottom, with the transfers on its right.
     private var pathBar: some View {
-        let crumbs = model.breadcrumbs
-        return HStack(spacing: 12) {
+        HStack(spacing: 4) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
-                    ForEach(Array(crumbs.enumerated()), id: \.offset) { i, crumb in
+                    ForEach(Array(model.breadcrumbs.enumerated()), id: \.offset) { i, crumb in
                         if i > 0 {
                             Image(systemName: "chevron.right")
-                                .imageScale(.small)
+                                .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
-                        Button { model.go(crumb.1) } label: {
-                            Label(crumb.0, systemImage: i == 0 ? "iphone" : "folder")
+                        Button { model.go(crumb.place) } label: {
+                            Label(crumb.title, systemImage: i == 0 ? "internaldrive" : "folder")
                         }
                         .buttonStyle(.borderless)
-                        .foregroundStyle(i == crumbs.count - 1 ? .primary : .secondary)
+                        .font(.callout)
+                        .foregroundStyle(i == model.breadcrumbs.count - 1 ? .primary : .secondary)
                     }
                 }
             }
-            if model.uploading > 0 {
-                ProgressView().controlSize(.small)
-                Text(L("Uploading…")).foregroundStyle(.secondary)
-            }
-            if let error = model.error, !model.files.isEmpty {
-                Text(error).foregroundStyle(.red).lineLimit(1).help(error)
-            }
-            ForEach(model.transfers.suffix(3)) { t in
-                TransferView(transfer: t, cancel: { model.cancel(t) }, dismiss: { model.dismiss(t) })
+            Spacer(minLength: 8)
+            if !filter.isEmpty {
+                Text(String(format: L("%lld of %lld shown"), shown.count, model.files.count))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
-        .font(.callout)
-        .padding(.horizontal, 10)
-        .frame(height: 28)
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(.bar)
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: 12) {
+            Text(summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let info = app.deviceInfo {
+                Text(String(format: L("Available %@ / %@ GB"), info.availableStorageGB, info.totalStorageGB))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if let active = app.transfers.activeItems.first {
+                Button { showTransferPanel = true } label: {
+                    HStack(spacing: 6) {
+                        if let p = active.progressFraction {
+                            ProgressView(value: p).frame(width: 70)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(active.currentName.isEmpty ? active.title : active.currentName)
+                            .lineLimit(1)
+                            .frame(maxWidth: 180)
+                        if app.transfers.activeCount > 1 {
+                            Text("+\(app.transfers.activeCount - 1)")
+                        }
+                    }
+                    .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .help(L("Open transfers"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 26)
         .background(.bar)
     }
 
     @ViewBuilder private var content: some View {
         if !app.isConnected {
-            placeholder(L("Phone not connected"), detail: L("Connect a phone from the menu bar to browse its files."))
+            VStack(spacing: 12) {
+                ContentUnavailableViewCompat(
+                    title: L("Phone not connected"),
+                    symbol: "iphone.slash",
+                    detail: L("Connect a phone to browse and send files.")
+                )
+                Button(L("Connect Phone")) {
+                    app.requestMainWindow(page: "connect")
+                }
+                .buttonStyle(.borderedProminent)
+            }
         } else if let error = model.error, model.files.isEmpty {
-            placeholder(L("Couldn't load this folder"), detail: error)
+            VStack(spacing: 12) {
+                TipBanner(L("Couldn't load this folder"), details: error, kind: .error)
+                    .frame(maxWidth: 520)
+                HStack {
+                    Button(L("Retry")) { model.reload() }
+                    if model.canGoBack { Button(L("Go Back")) { model.goBack() } }
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            table
-                .overlay {
-                    if model.loading && model.files.isEmpty {
-                        ProgressView()
-                    } else if !model.loading && model.files.isEmpty {
-                        Text(L("Empty")).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                Group {
+                    if viewMode == "grid" { grid } else { table }
+                }
+            .overlay {
+                if model.loading && model.files.isEmpty { ProgressView() }
+                else if !model.loading && model.files.isEmpty {
+                    Text(L("Empty")).foregroundStyle(.secondary)
+                }
+            }
+            .overlay {
+                if dropTargeted {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12))
+                        RoundedRectangle(cornerRadius: 8).stroke(Color.accentColor, lineWidth: 3)
+                        Label(String(format: L("Upload to %@"), model.breadcrumbs.last?.title ?? L("Phone Storage")),
+                              systemImage: "square.and.arrow.up")
+                            .font(.headline)
+                            .padding(12)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                     }
+                    .padding(4)
+                    .allowsHitTesting(false)
                 }
-                .overlay {
-                    if dropTargeted {
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.accentColor, lineWidth: 3)
-                            .padding(2)
-                    }
+            }
+            .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+                guard model.place.uploadDir != nil else { return false }
+                loadURLs(providers) { model.upload($0) }
+                return true
+            }
+                if let error = model.error, !model.files.isEmpty {
+                    TipBanner(error, kind: .error).padding(8)
                 }
-                .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-                    guard model.place.uploadDir != nil else { return false }
-                    loadURLs(providers) { model.upload($0) }
-                    return true
-                }
+            }
         }
     }
 
     private var table: some View {
-        Table(of: PhoneFile.self, selection: $selection, sortOrder: $sortOrder) {
-            TableColumn(L("Name"), value: \.displayName, comparator: .localizedStandard) { file in
-                FileNameCell(file: file, thumbnails: model.thumbnails)
-            }
-            TableColumn(L("Size"), value: \.size) { file in
-                Text(file.isDir ? "—" : ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            .width(min: 70, ideal: 90, max: 120)
-            TableColumn(L("Date Modified"), value: \.date) { file in
-                Text(file.date > 0 ? Self.dateFormatter.string(from: Date(timeIntervalSince1970: Double(file.date) / 1000)) : "—")
-                    .foregroundStyle(.secondary)
-            }
-            .width(min: 120, ideal: 150, max: 200)
-        } rows: {
-            ForEach(shown) { file in
-                TableRow(file)
-                    .itemProvider { model.dragProvider(file) }
+        List(selection: $selection) {
+            Section {
+                ForEach(shown) { file in
+                    HStack(spacing: 8) {
+                        FileNameCell(file: file, thumbnails: model.thumbnails)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(file.isDir ? "—" : ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(width: 96, alignment: .trailing)
+                        Text(file.date > 0 ? Self.dateFormatter.string(from: Date(timeIntervalSince1970: Double(file.date) / 1000)) : "—")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 176, alignment: .leading)
+                    }
+                    .padding(.vertical, 2)
+                    .tag(file.id)
+                    .onDrag { model.dragProvider(file) }
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { model.open(file) })
+                    .contextMenu {
+                        let files = selection.contains(file.id) ? selectedFiles : [file]
+                        contextButtons(files)
+                    }
+                }
+            } header: {
+                sortHeader
             }
         }
-        .contextMenu(forSelectionType: PhoneFile.ID.self) { ids in
-            let files = model.files.filter { ids.contains($0.id) }
-            if files.count == 1, files[0].isDir {
-                Button(L("Open")) { model.open(files[0]) }
+        .listStyle(.inset)
+    }
+
+    private var sortHeader: some View {
+        HStack(spacing: 8) {
+            sortButton(L("Name"), field: .name)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            sortButton(L("Size"), field: .size)
+                .frame(width: 96, alignment: .trailing)
+            sortButton(L("Date Modified"), field: .date)
+                .frame(width: 176, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 2)
+    }
+
+    private func sortButton(_ title: String, field: SortField) -> some View {
+        Button {
+            if sortField == field { sortAscending.toggle() } else {
+                sortField = field
+                sortAscending = true
             }
-            Button(L("Download…")) { model.download(files) }
-                .disabled(files.isEmpty)
-            Button(L("Copy (paste in Finder)")) { model.copyToPasteboard(files) }
-                .disabled(files.isEmpty)
+        } label: {
+            HStack(spacing: 3) {
+                if field != .name { Spacer(minLength: 0) }
+                Text(title)
+                if sortField == field {
+                    Image(systemName: sortAscending ? "chevron.up" : "chevron.down")
+                        .font(.caption2)
+                }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var grid: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 140), spacing: 14)], spacing: 16) {
+                ForEach(shown) { file in
+                    let selected = selection.contains(file.id)
+                    VStack(spacing: 6) {
+                        thumbnailView(file, size: 64)
+                            .frame(width: 76, height: 68)
+                        Text(file.displayName)
+                            .font(.callout)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 116, minHeight: 32, alignment: .top)
+                    }
+                    .padding(6)
+                    .background(selected ? Color.accentColor.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { model.open(file) }
+                    .onTapGesture {
+                        if NSEvent.modifierFlags.contains(.command) {
+                            if selected { selection.remove(file.id) } else { selection.insert(file.id) }
+                        } else {
+                            selection = [file.id]
+                        }
+                    }
+                    .onDrag { model.dragProvider(file) }
+                    .contextMenu { contextButtons([file]) }
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private func thumbnailView(_ file: PhoneFile, size: CGFloat) -> some View {
+        Group {
+            if let img = model.thumbnails.images[file.path] {
+                Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Image(nsImage: NSWorkspace.shared.icon(for: file.type)).resizable().aspectRatio(contentMode: .fit)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .onAppear { model.thumbnails.request(file) }
+    }
+
+    @ViewBuilder private func contextButtons(_ files: [PhoneFile]) -> some View {
+        if files.count == 1, files[0].isDir {
+            Button(L("Open")) { model.open(files[0]) }
+        } else if files.count == 1 {
+            Button(L("Download and Open")) { model.downloadAndOpen(files) }
+        }
+        Button(L("Download to Folder…")) { model.downloadToFolder(files) }
+            .disabled(files.isEmpty || !app.isConnected)
+        Button(L("Copy (paste in Finder)")) { model.copyToPasteboard(files) }
+            .disabled(files.isEmpty || !app.isConnected)
+        Divider()
+        if files.count == 1 {
+            Button(L("Rename…")) { promptRename(files[0]) }
+                .disabled(!app.isConnected)
+        }
+        if model.isFolderView {
+            Button(L("New Folder…")) { promptNewFolder() }
+                .disabled(!app.isConnected)
+        }
+        if !files.isEmpty {
             Divider()
-            if files.count == 1 {
-                Button(L("Rename…")) { promptRename(files[0]) }
-            }
-            if model.isFolderView {
-                Button(L("New Folder…")) { promptNewFolder() }
-            }
-            if !files.isEmpty {
-                Divider()
-                Button(L("Delete…"), role: .destructive) { confirmDelete(files) }
-            }
-        } primaryAction: { ids in
-            let files = model.files.filter { ids.contains($0.id) }
-            if files.count == 1 { model.open(files[0]) } else { model.download(files) }
+            Button(L("Delete…"), role: .destructive) { confirmDelete(files) }
+                .disabled(!app.isConnected)
         }
-        .onChange(of: model.place) { _ in selection.removeAll() }
     }
 
     private var summary: String {
@@ -954,18 +938,6 @@ struct FileBrowserView: View {
             return String(format: L("%lld of %lld selected"), selection.count, model.files.count)
         }
         return String(format: L("%lld items"), model.files.count)
-    }
-
-    private func placeholder(_ title: String, detail: String) -> some View {
-        VStack(spacing: 6) {
-            Text(title).font(.headline)
-            Text(detail)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .textSelection(.enabled)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func loadURLs(_ providers: [NSItemProvider], _ done: @escaping ([URL]) -> Void) {
@@ -990,19 +962,25 @@ struct FileBrowserView: View {
     }()
 }
 
-/// A sidebar group that folds like Finder's (chevron on hover, macOS 14+).
-/// macOS 13 has no collapsible `Section`, so there it simply stays open.
-private struct SidebarSection<Content: View>: View {
+/// `ContentUnavailableView` is macOS 14+; keep macOS 13 support.
+struct ContentUnavailableViewCompat: View {
     let title: String
-    @Binding var expanded: Bool
-    @ViewBuilder let content: Content
+    let symbol: String
+    let detail: String
 
     var body: some View {
-        if #available(macOS 14.0, *) {
-            Section(isExpanded: $expanded) { content } header: { Text(title) }
-        } else {
-            Section { content } header: { Text(title) }
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 36))
+                .foregroundStyle(.secondary)
+            Text(title).font(.headline)
+            Text(detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding()
     }
 }
 
@@ -1032,41 +1010,5 @@ private struct FileNameCell: View {
         }
         .help(file.path)
         .onAppear { thumbnails.request(file) }
-    }
-}
-
-private struct TransferView: View {
-    let transfer: FileTransfer
-    let cancel: () -> Void
-    let dismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            switch transfer.state {
-            case .running:
-                if transfer.total > 0 {
-                    ProgressView(value: Double(transfer.bytes), total: Double(transfer.total))
-                        .frame(width: 80)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-                Text("\(transfer.title) · \(ByteCountFormatter.string(fromByteCount: Int64(transfer.bytes), countStyle: .file))")
-                    .lineLimit(1)
-                Button { cancel() } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless)
-                    .help(L("Cancel"))
-            case .done:
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text(transfer.title).lineLimit(1)
-            case .failed:
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(transfer.title).lineLimit(1).help(transfer.error)
-                Button { dismiss() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-            case .cancelled:
-                EmptyView()
-            }
-        }
-        .frame(maxWidth: 260, alignment: .trailing)
     }
 }

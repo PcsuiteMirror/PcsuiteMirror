@@ -179,7 +179,7 @@ final class AppWindowController: NSWindowController, NSWindowDelegate {
     private func reveal() {
         pendingShow = false
         guard !closed else { return }
-        NSApp.setActivationPolicy(.regular)   // a Dock icon and ⌘-Tab while it's up
+        WindowActivationPolicy.shared.setWindow("appwindow.\(winId)", active: true)
         if window?.isVisible != true { window?.center() }
         showWindow(nil)
         window?.makeFirstResponder(video)
@@ -334,6 +334,7 @@ final class AppWindowController: NSWindowController, NSWindowDelegate {
         // Both ends can close it (the user here, the phone by ending the stream).
         guard !closed else { return }
         closed = true
+        WindowActivationPolicy.shared.setWindow("appwindow.\(winId)", active: false)
         handle.stop()
         // The pump returns within ~0.3 s of stop(); wait it out off the main
         // thread, then let go. Releasing the handle closes the window's

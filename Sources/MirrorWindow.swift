@@ -1188,7 +1188,7 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
     var screenHeight: CGFloat { baseScreenH }
 
     func show(connect: Bool = true) {
-        NSApp.setActivationPolicy(.regular)  // Dock icon + Cmd-Tab while the mirror is up
+        WindowActivationPolicy.shared.setWindow("mirror", active: true)
         if let w = window {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -1237,7 +1237,7 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
             guard let self, !self.chromePinned else { return }   // pinned: ignore hover, stay revealed
             self.container?.setProgress(hovering ? 1 : 0, animated: true)
         }
-        container.onDropFiles = { [weak self] urls in self?.model.pushFiles(urls) }
+        container.onDropFiles = { [weak self] urls in self?.model.pushFiles(urls, origin: .dragDrop) }
 
         w.onScaleKey = { [weak self] step in self?.scale(step) }
         w.contentView = container
@@ -1457,8 +1457,6 @@ final class MirrorWindowManager: NSObject, NSWindowDelegate {
         window = nil; container = nil; video = nil
         chromePinned = false
         chromeProgress.pinned = false
-        if model.appWindows.isEmpty {
-            NSApp.setActivationPolicy(.accessory) // back to menu-bar agent
-        }
+        WindowActivationPolicy.shared.setWindow("mirror", active: false)
     }
 }

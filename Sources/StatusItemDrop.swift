@@ -73,7 +73,7 @@ final class StatusItemDrop {
     func dropOnIcon(_ urls: [URL]) {
         guard let model, !urls.isEmpty else { return }
         if model.isConnected {
-            model.pushFiles(urls)
+            model.pushFiles(urls, origin: .dragDrop)
             closePanel()
         } else {
             panelState.pending = urls
@@ -85,7 +85,7 @@ final class StatusItemDrop {
     func send(_ urls: [URL], to target: DropTarget) {
         guard let model, !urls.isEmpty else { return }
         switch target {
-        case .current: model.pushFiles(urls)
+        case .current: model.pushFiles(urls, origin: .dragDrop)
         case .device(let dev): model.sendFiles(urls, to: dev)
         }
         closePanel()

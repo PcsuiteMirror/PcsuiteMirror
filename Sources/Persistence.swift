@@ -379,6 +379,15 @@ enum Store {
         get { ClipboardDirection(rawValue: d.string(forKey: "clipboardDirection") ?? "") ?? .both }
         set { d.set(newValue.rawValue, forKey: "clipboardDirection") }
     }
+    /// Folder where phone→Mac transfers are saved when the app (re)arms receivers.
+    static var fileSaveDir: String {
+        get {
+            let v = d.string(forKey: "fileSaveDir") ?? ""
+            return v.isEmpty ? NSHomeDirectory() + "/Downloads/PcsuiteMirror" : v
+        }
+        set { d.set(newValue, forKey: "fileSaveDir") }
+    }
+
     static var lastDevice: DeviceRef? {
         get {
             guard let data = d.data(forKey: "lastDevice") else { return nil }

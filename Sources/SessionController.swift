@@ -322,13 +322,15 @@ final class SessionController {
     /// can block up to the timeout, so it must not occupy the serial `queue`) for the
     /// phone to scan and report its IP to `:9199`. On a hit, resume on `queue` and
     /// connect — emitting the same `.connected` state as any other transport.
-    func pairAndConnect(features: ConnectFeatures, onQR: @escaping (String) -> Void) {
+    func pairAndConnect(features: ConnectFeatures, localIP: String = "",
+                        onQR: @escaping (String) -> Void,
+                        onPhoneFound: @escaping (String, String) -> Void = { _, _ in }) {
         let gen = beginAttempt()
         queue.async { [self] in
             guard !isStale(gen) else { return }
             teardownLocked()                    // ensure any prior session is gone
             applyIdentityToCore()               // nicer d=/u= in the QR (not required)
-            let pairing = pcsuite_pair_begin("")  // "" → auto-detect this Mac's LAN IP
+            let pairing = pcsuite_pair_begin(localIP)  // "" → auto-detect this Mac's LAN IP
             lock.lock(); self.pairing = pairing; lock.unlock()
             let url = pairing.qr_url().toString()
             emit { onQR(url) }
@@ -347,6 +349,7 @@ final class SessionController {
                         let dev = DeviceRef(transport: .lan,
                                             ip: ip.isEmpty ? nil : ip,
                                             name: name.isEmpty ? nil : name)
+                        self.emit { onPhoneFound(name, ip) }
                         do {
                             let s = try paired.connect()
                             if self.isStale(gen) { return }
@@ -980,8 +983,9 @@ final class SessionController {
 
     // MARK: - File transfer (push + phone→PC「快传」receive)
 
-    /// Where phone→PC「快传」files land (the core creates it on demand).
-    static let fileSaveDir = NSHomeDirectory() + "/Downloads/PcsuiteMirror"
+    /// Default folder where incoming phone→Mac batches land (receivers read it
+    /// when they are armed; the core creates the folder on demand).
+    static var fileSaveDir: String { Store.fileSaveDir }
 
     /// Upload local files to the phone (the drag-and-drop path). Runs on a
     /// detached thread holding a strong session ref — an upload can take minutes

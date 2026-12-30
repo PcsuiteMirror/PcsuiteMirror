@@ -21,15 +21,30 @@ struct PcsuiteMirrorApp: App {
         MenuBarExtra {
             MenuContent(model: model)
         } label: {
-            Image(systemName: model.menuBarSymbol)
+            MenuBarLabel(model: model)
         }
 
-        // A SwiftUI scene rather than a hand-built NSWindow: only a scene gets the
-        // native unified toolbar, search field and sidebar material.
-        Window(L("Phone Files"), id: FileBrowserView.windowID) {
-            FileBrowserView(app: model)
+        // Main workspace window. `Window` (not WindowGroup) keeps one workspace
+        // and brings it forward on subsequent opens.
+        Window(L("PcsuiteMirror"), id: MainWindowView.windowID) {
+            MainWindowView(app: model)
         }
-        .defaultSize(width: 960, height: 620)
+        .defaultSize(width: 1120, height: 720)
+        .windowToolbarStyle(.unified)
+    }
+}
+
+private struct MenuBarLabel: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: model.menuBarSymbol)
+            .onReceive(NotificationCenter.default.publisher(for: .openMainWindowRequested)) { _ in
+                openWindow(id: MainWindowView.windowID)
+                WindowActivationPolicy.shared.setWindow("main", active: true)
+                NSApp.activate(ignoringOtherApps: true)
+            }
     }
 }
 
@@ -101,12 +116,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // in place first (the beacon carries the openID and device name).
         applyIdentityToCore()
         do { try pcsuite_presence_start() } catch { log("presence: \(ffiMessage(error))") }
-        // Menu-bar-only app: no Dock icon, no main window at launch.
-        NSApp.setActivationPolicy(.accessory)
+        // Menu-bar-first app: main window and mirror windows add a Dock icon only
+        // while they are open (see WindowActivationPolicy).
+        WindowActivationPolicy.shared.setWindow("main", active: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            if Store.knownDevices.isEmpty && Store.lastDevice == nil {
+                NotificationCenter.default.post(name: .openMainWindowRequested, object: nil)
+            }
+        }
         // Starts Sparkle's scheduler; it lives for the rest of the process.
         _ = UpdaterService.shared
         UNUserNotificationCenter.current().delegate = self
         Notifier.requestAuth()
+    }
+
+    /// Clicking the Dock icon (when one is visible for another window, or after
+    /// the user enables regular activation) reopens the main workspace.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { WindowActivationPolicy.openMainWindow() }
+        return true
     }
 
     /// Show a banner even while this app is the active one. The system drops a

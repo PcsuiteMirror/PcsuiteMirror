@@ -234,6 +234,15 @@ final class AppModel: ObservableObject {
 
     // Agent (MCP) server — Settings › Agent. It lives as long as the app.
     let mcp = MCPServer()
+    lazy var transfers: TransferCenter = TransferCenter(app: self)
+    @Published var pendingMainSheet: PendingMainSheet?
+    @Published var requestedMainPage: String?
+
+    func requestMainWindow(page: String? = nil, sheet: PendingMainSheet.Kind? = nil) {
+        if let page { requestedMainPage = page }
+        if let sheet { pendingMainSheet = PendingMainSheet(kind: sheet) }
+        WindowActivationPolicy.openMainWindow()
+    }
     @Published var mcpEnabled: Bool { didSet { Store.mcpEnabled = mcpEnabled; applyMCPEnabled() } }
     @Published var mcpAllowFileChanges: Bool { didSet { Store.mcpAllowFileChanges = mcpAllowFileChanges } }
     @Published var mcpPort: Int { didSet { Store.mcpPort = mcpPort; if mcpEnabled { mcp.restart() } } }
@@ -336,7 +345,14 @@ final class AppModel: ObservableObject {
                 PreferencesWindowController.shared.show(model: self, tab: tab)
             }
         }
+        transfers.onUploadFinished = { [weak self] count, dir in
+            guard let self else { return }
+            self.pushGeneration += 1
+            self.noteFileTransfer(String(format: L("Sent → %@"), dir))
+            if self.notifyOnFileTransfer { Notifier.postFilesSent(count: count, dir: dir) }
+        }
     }
+
 
     // MARK: - Derived state for the UI
 
@@ -460,6 +476,10 @@ final class AppModel: ObservableObject {
     func connectUSB() {
         cancelReconnect()
         controller.connect(DeviceRef(transport: .usb, ip: nil), features: features, reconnect: false)
+    }
+
+    func probeUSBForUI(_ done: @escaping (USBLink) -> Void) {
+        controller.probeUSB(done)
     }
 
     func connectLAN() {
@@ -1043,6 +1063,15 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Inline QR pairing for the main window's pairing wizard. The caller renders
+    /// the QR itself and tracks phone-found and connection states.
+    func pairQRInline(localIP: String = "", onQR: @escaping (String) -> Void,
+                      onPhoneFound: @escaping (String, String) -> Void) {
+        cancelReconnect()
+        controller.pairAndConnect(features: features, localIP: localIP,
+                                  onQR: onQR, onPhoneFound: onPhoneFound)
+    }
+
     /// Abort whatever connect is in flight. Clearing the auto-connect marker is
     /// what stops its cable probe from carrying on into the Wi-Fi leg — the probe
     /// runs on its own thread and `controller.cancel()` cannot reach it.
@@ -1114,6 +1143,7 @@ final class AppModel: ObservableObject {
         activeDeviceId = nil
         deviceInfo = nil
         fileTransferNote = nil
+        transfers.resetAll()
         log("all settings reset")
     }
 
@@ -1121,10 +1151,14 @@ final class AppModel: ObservableObject {
 
     /// Send local files to the phone (dropped onto the mirror window or picked
     /// from the menu). No-op when disconnected.
-    func pushFiles(_ urls: [URL], phoneDir: String = "") {
-        guard isConnected else { return }
-        noteFileTransfer(String(format: L("Sending %lld file(s)…"), urls.count), sticky: true)
-        controller.pushFiles(urls, phoneDir: phoneDir)
+    func pushFiles(_ urls: [URL], phoneDir: String = "", origin: TransferOrigin = .menu) {
+        guard !urls.isEmpty else { return }
+        _ = transfers.enqueueUpload(urls, phoneDir: phoneDir, origin: origin)
+    }
+
+    func reportUploadFailure(_ message: String) {
+        noteFileTransfer(String(format: L("Send failed: %@"), message))
+        Notifier.postFileSendFailed(message)
     }
 
     /// Files dropped on a phone that wasn't connected: sent as soon as a session to
@@ -1285,7 +1319,6 @@ final class AppModel: ObservableObject {
             Notifier.postAppWindowClosed(app: w.title, reason: reason)
         }
         guard appWindows.isEmpty, !mirror.isShowing else { return }
-        NSApp.setActivationPolicy(.accessory)     // back to a menu-bar agent
         if streamForAppWindows {
             streamForAppWindows = false
             controller.stopMirror()
@@ -1315,7 +1348,7 @@ final class AppModel: ObservableObject {
                                              title: app.name, height: self.mirror.screenHeight,
                                              aspect: self.videoSize == .zero ? nil : self.videoSize)
                 wc.onClosed = { [weak self] c in self?.appWindowClosed(c) }
-                wc.onDropFiles = { [weak self] urls in self?.pushFiles(urls) }
+                wc.onDropFiles = { [weak self] urls in self?.pushFiles(urls, origin: .dragDrop) }
                 self.appWindows.append(wc)
                 wc.show()
             case .failure(let e):
@@ -2253,6 +2286,7 @@ final class AppModel: ObservableObject {
         }
         controller.onFileTransfer = { [weak self] type, files, dir, error, source in
             guard let self else { return }
+            self.transfers.handleIncoming(type: type, files: files, dir: dir, error: error, source: source)
             let fromCloud = source == "cloud"
             switch type {
             case "started":

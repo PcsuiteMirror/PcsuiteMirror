@@ -19,10 +19,16 @@ over USB, Wi-Fi, or Tailscale.
   controls.
 - **App windows** — open individual phone apps in separate macOS windows right
   from the mirror toolbar.
-- **Files & backups** — browse, download, upload, rename, and delete phone files;
-  drag files onto the menu-bar icon to send them; receive files sent from your
-  phone (EasyShare, quick transfer, or cloud transfer); back up your phone over
-  USB.
+- **Main workspace & file transfers** — a native sidebar window with folder,
+  category, and album browsing (list and icon views), downloads, uploads, rename,
+  and delete, plus a unified **Transfers** page for downloads, uploads, and
+  incoming batches. You can still drop files onto the menu-bar icon; incoming
+  Quick Share, EasyShare, and cloud transfers are supported, along with USB-only
+  whole-device backup.
+- **First-time pairing guide** — opens automatically before any phone has been
+  saved and offers local QR pairing, live USB authorization checks, optional vivo
+  account sign-in, and manual IP. Long explanations and error details live in
+  collapsible tip banners.
 - **Clipboard, SMS codes & notifications** — two-way clipboard sync (text and
   images, direction configurable), automatic SMS verification-code copy, and
   native macOS notification forwarding.
@@ -42,7 +48,10 @@ Requirements: **macOS 13 (Ventura) or later** on **Apple Silicon (arm64)**.
    [GitHub Releases](https://github.com/PcsuiteMirror/PcsuiteMirror/releases).
    Builds are Developer-ID signed and notarized by Apple.
 2. Open the `.dmg` and drag **PcsuiteMirror.app** into **Applications**.
-3. Launch it from Applications — it lives in the **menu bar** (no Dock icon).
+3. Launch it from Applications — it lives in the **menu bar**. On first launch
+   with no saved phone, the main window opens with the pairing guide. Use **Open
+   Main Window** in the menu to reopen it; a Dock icon appears only while the main
+   window or a mirror window is open.
 
 Updates are built in via Sparkle (**Check for Updates…** in the menu).
 
@@ -50,8 +59,9 @@ Updates are built in via Sparkle (**Check for Updates…** in the menu).
 
 - **USB** — plug in your phone, allow USB debugging, and click **New Connect ›
   Connect over USB**. No account or extra setup required.
-- **Wi-Fi (no account)** — click **New Connect › Pair new device (QR)…** and scan
-  the code from vivo PCSuite on your phone, or enter the phone's IP directly.
+- **Wi-Fi (no account)** — click **Open Main Window** or **New Connect › Pair new
+  device (QR)…** and choose **Scan QR Code**, then scan from vivo PCSuite on your
+  phone; **Manual IP** is also available for already-paired phones.
 - **vivo account mode** — open **Settings › Account**, switch to **vivo
   account**, and sign in by QR code. Your phones appear directly in the menu for
   one-click Wi-Fi connection.
