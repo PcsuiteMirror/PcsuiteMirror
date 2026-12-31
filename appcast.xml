@@ -9,6 +9,88 @@
     <language>en</language>
     <!-- BEGIN-ITEMS (release.sh inserts new entries here, newest first) -->
     <item>
+      <title>v0.2.2</title>
+      <pubDate>Thu, 31 Dec 2026 02:11:07 +0000</pubDate>
+      <sparkle:version>20</sparkle:version>
+      <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+<h3>PcsuiteMirror 0.2.2</h3>
+<p>A main window for everything the app does, and a phone file browser that behaves</p>
+<p>like Finder.</p>
+<h4>New</h4>
+<ul>
+<li><strong>Main window</strong> — overview, phone files, transfers and connecting in one</li>
+</ul>
+<p>  window with a sidebar. The app still lives in the menu bar; the Dock icon shows</p>
+<p>  only while a window is open.</p>
+<ul>
+<li><strong>Transfer center</strong> — downloads, uploads and files received from the phone in</li>
+</ul>
+<p>  one list, with progress, cancel, retry and history.</p>
+<ul>
+<li><strong>Pairing guide</strong> — walks a first connection through QR code, USB, vivo account</li>
+</ul>
+<p>  or a manual IP address.</p>
+<ul>
+<li><strong>Quick Look</strong> — press Space to preview a phone file, and use the arrow keys to</li>
+</ul>
+<p>  move to the next one. The file is downloaded first, so a very large video takes</p>
+<p>  a moment to start.</p>
+<ul>
+<li><strong>File cache</strong> — previewed and opened files are kept on this Mac and reused by</li>
+</ul>
+<p>  later downloads. Files unused for 7 days are removed; change that, see the space</p>
+<p>  used or clear it in <strong>Settings › General</strong>.</p>
+<h4>File browser</h4>
+<ul>
+<li>Rebuilt with native macOS lists and icon grids: click, double-click or drag</li>
+</ul>
+<p>  anywhere on a row, drag several files out at once, select with ⌘, ⇧ or by</p>
+<p>  dragging a box in the grid.</p>
+<ul>
+<li>Drop files on a folder to upload them into it.</li>
+<li>Return renames in place, ⌘↓ opens, ⌘↑ goes up, ⌘C / ⌘V copy to and from Finder.</li>
+<li>Thumbnails appear as they arrive instead of in large groups.</li>
+</ul>
+<h4>Changed</h4>
+<ul>
+<li>Double-clicking a file now opens it from the cache instead of asking</li>
+</ul>
+<p>  for a download. The opened file is read-only; use <em>Download</em> for a copy to edit.</p>
+<h4>Fixed</h4>
+<ul>
+<li>⌘C and ⌘⌫ in the filter field acted on the selected phone files instead of the</li>
+</ul>
+<p>  text.</p>
+<h4>Requirements</h4>
+<ul>
+<li>macOS 13 (Ventura) or later; collapsible sidebar groups and menu group titles</li>
+</ul>
+<p>  need macOS 14</p>
+<ul>
+<li><strong>Apple Silicon (arm64)</strong> — this build is arm64-only</li>
+<li>USB: just plug in and authorize USB debugging. Wi-Fi: pair by QR code, enter</li>
+</ul>
+<p>  your <code>openID</code> in <strong>Settings › Identity</strong>, or sign in under **Settings ›</p>
+<p>  Account**.</p>
+<h4>Install</h4>
+<p>If you have 0.1.6 or later, the app offers this update itself — click</p>
+<p><em>Update available</em> in the menu (or <em>Check for Updates…</em>).</p>
+<p>Otherwise: the build is signed with a Developer ID certificate and **notarized by</p>
+<p>Apple**, so it opens normally:</p>
+<p>1. Quit any running PcsuiteMirror, open the <code>.dmg</code> and drag</p>
+<p>   <strong>PcsuiteMirror.app</strong> to <strong>Applications</strong> (replace the old copy).</p>
+<p>2. Launch it from Applications. (It's a menu-bar app — look for its icon in the</p>
+<p>   menu bar, not the Dock.)</p>
+<p>The <code>.zip</code> is the same notarized app if you prefer that over the disk image.</p>
+<h4>License</h4>
+<p>GPLv3 — Copyright (C) 2026 xVanTuring.</p>
+<p><a href="https://github.com/PcsuiteMirror/PcsuiteMirror/releases/tag/v0.2.2">View full release on GitHub →</a></p>
+      ]]></description>
+      <enclosure url="https://github.com/PcsuiteMirror/PcsuiteMirror/releases/download/v0.2.2/PcsuiteMirror-0.2.2.zip" length="6499420" type="application/octet-stream" sparkle:edSignature="T1ErSw6WgO1L4U63YVBcj4QMRpJ5n1EQz0YOtZcJA9IGn/8TEHenf3ZzfB0TbiDpVhZb0Y0xg/Ss8ycqMhYgBg==" />
+    </item>
+    <item>
       <title>v0.2.1</title>
       <pubDate>Tue, 29 Dec 2026 07:32:08 +0000</pubDate>
       <sparkle:version>19</sparkle:version>
