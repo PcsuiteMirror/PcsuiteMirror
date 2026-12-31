@@ -203,6 +203,7 @@ enum PreferencesTab: Int, CaseIterable {
 struct GeneralTab: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var updater = UpdaterService.shared
+    @ObservedObject private var cache = PhoneFileCache.shared
     @State private var receiveFolder = Store.fileSaveDir
 
     var body: some View {
@@ -250,6 +251,33 @@ struct GeneralTab: View {
             }
 
             Section {
+                LabeledContent(L("Space used")) {
+                    HStack(spacing: 10) {
+                        Text(cache.usage.map { byteText($0.total) } ?? "—").monospacedDigit()
+                        Button(L("Clear Cache")) { cache.clear() }
+                            .disabled(cache.clearing || (cache.usage?.total ?? 0) == 0)
+                    }
+                }
+                .help(cache.usage.map {
+                    String(format: L("Files %@, thumbnails %@"), byteText($0.files), byteText($0.thumbnails))
+                } ?? "")
+                Picker(L("Remove files not used for"), selection: $cache.retentionDays) {
+                    ForEach(PhoneFileCache.retentionChoices, id: \.self) { days in
+                        Text(days == 0 ? L("Never remove") : days == 1 ? L("1 day") : String(format: L("%lld days"), days))
+                            .tag(days)
+                    }
+                }
+            } header: {
+                Text(L("File Cache"))
+            } footer: {
+                Text(L("Phone files you preview or open are kept here, and downloads reuse them."))
+            }
+            .onAppear { cache.refreshUsage() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                cache.refreshUsage()
+            }
+
+            Section {
                 Toggle(L("Automatically check for updates"),
                        isOn: Binding(get: { updater.autoCheck }, set: { updater.setAutoCheck($0) }))
                 LabeledContent(L("Current version"),
@@ -271,6 +299,10 @@ struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func byteText(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     private func chooseReceiveFolder() {

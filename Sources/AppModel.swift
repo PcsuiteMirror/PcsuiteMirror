@@ -1141,6 +1141,7 @@ final class AppModel: ObservableObject {
         mcpEnabled = Store.mcpEnabled
         mcpAllowFileChanges = Store.mcpAllowFileChanges
         mcpPort = Store.mcpPort
+        PhoneFileCache.shared.retentionDays = Store.cacheRetentionDays
         recentNotifications = []
         lastCodeAt = nil
         lastDevice = nil

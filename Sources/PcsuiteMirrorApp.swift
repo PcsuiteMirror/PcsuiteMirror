@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         // Starts Sparkle's scheduler; it lives for the rest of the process.
         _ = UpdaterService.shared
+        PhoneFileCache.shared.startPeriodicPurge()
         UNUserNotificationCenter.current().delegate = self
         Notifier.requestAuth()
     }

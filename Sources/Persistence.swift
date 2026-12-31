@@ -387,6 +387,11 @@ enum Store {
         }
         set { d.set(newValue, forKey: "fileSaveDir") }
     }
+    /// Days an unused cached phone file is kept; 0 = until cleared by hand.
+    static var cacheRetentionDays: Int {
+        get { d.object(forKey: "cacheRetentionDays") as? Int ?? 7 }
+        set { d.set(newValue, forKey: "cacheRetentionDays") }
+    }
 
     static var lastDevice: DeviceRef? {
         get {

@@ -36,19 +36,38 @@ enum TransferStatus: String, Codable {
     var isActive: Bool { self == .waiting || self == .running }
 }
 
-enum DownloadAction {
-    case save
-    case open
-    case pasteboard
-    case drag(Progress, (URL?, Error?) -> Void)
+/// One phone file on its way into `PhoneFileCache`, and who is waiting for it.
+final class CacheFetch {
+    let file: PhoneFile
+    let device: String?
+    var waiters: [(Result<URL, Error>) -> Void] = []
+    /// Someone asked to open the file, so closing the preview must not cancel it.
+    var pinned = false
 
-    var progress: Progress? {
-        if case .drag(let p, _) = self { return p }
-        return nil
+    init(file: PhoneFile, device: String?) {
+        self.file = file
+        self.device = device
     }
 
+    func finish(_ result: Result<URL, Error>) {
+        let all = waiters
+        waiters = []
+        all.forEach { $0(result) }
+    }
+}
+
+enum DownloadAction {
+    case save
+    case cache(CacheFetch)
+    case pasteboard
+    case drag((Result<[URL], Error>) -> Void)
+
     func fail(_ error: Error) {
-        if case .drag(_, let completion) = self { completion(nil, error) }
+        switch self {
+        case .drag(let completion): completion(.failure(error))
+        case .cache(let fetch): fetch.finish(.failure(error))
+        case .save, .pasteboard: break
+        }
     }
 }
 
@@ -73,6 +92,8 @@ final class TransferItem: ObservableObject, Identifiable {
 
     var handle: PcDownload?
     var sourceFiles: [PhoneFile] = []
+    /// Cached copies that stand in for part (or all) of the download.
+    var cachedURLs: [URL] = []
     var sourceURLs: [URL] = []
     var action: DownloadAction?
     private let cancelLock = NSLock()
@@ -216,11 +237,57 @@ final class TransferCenter: ObservableObject {
 
     // MARK: - Downloads
 
-    func startDownload(_ files: [PhoneFile], into dir: URL, action: DownloadAction, origin: TransferOrigin) {
-        guard !files.isEmpty else { return }
-        guard let session = app?.fileSession() else {
+    /// The connected phone's own id; nil until it has reported one. Deliberately not
+    /// `activeDeviceId`, which is a guess from the roster until then.
+    private var cacheDevice: String? {
+        guard let id = app?.deviceInfo?.deviceId, !id.isEmpty else { return nil }
+        return id
+    }
+
+    func cachedCopy(of file: PhoneFile) -> URL? {
+        PhoneFileCache.shared.lookup(file, device: cacheDevice)
+    }
+
+    /// Get one file into the cache and hand its local URL to `done` (main thread).
+    /// Joins a fetch of the same file that is already running. Returns the transfer,
+    /// or nil when `done` has already been called.
+    @discardableResult
+    func fetchToCache(_ file: PhoneFile, pinned: Bool,
+                      done: @escaping (Result<URL, Error>) -> Void) -> TransferItem? {
+        if let hit = cachedCopy(of: file) {
+            done(.success(hit))
+            return nil
+        }
+        let device = cacheDevice
+        for item in items where item.status.isActive && !item.isCancelRequested {
+            if case .cache(let fetch) = item.action, fetch.file == file, fetch.device == device {
+                fetch.waiters.append(done)
+                if pinned { fetch.pinned = true }
+                return item
+            }
+        }
+        let fetch = CacheFetch(file: file, device: device)
+        fetch.waiters = [done]
+        fetch.pinned = pinned
+        return startDownload([file], into: PhoneFileCache.newScratchDir(), action: .cache(fetch), origin: .fileBrowser)
+    }
+
+    @discardableResult
+    func startDownload(_ files: [PhoneFile], into dir: URL, action: DownloadAction, origin: TransferOrigin) -> TransferItem? {
+        guard !files.isEmpty else { return nil }
+        var cached: [URL] = []
+        var missing = files
+        if case .cache = action {} else {
+            missing = files.filter { file in
+                guard let hit = cachedCopy(of: file) else { return true }
+                cached.append(hit)
+                return false
+            }
+        }
+        let session = app?.fileSession()
+        if session == nil, !missing.isEmpty {
             action.fail(FileBrowserError(L("Phone not connected.")))
-            return
+            return nil
         }
         let title = files.count == 1 ? files[0].displayName : String(format: L("%lld items"), files.count)
         let item = TransferItem(kind: .download, origin: origin, title: title, status: .waiting)
@@ -228,7 +295,16 @@ final class TransferCenter: ObservableObject {
         item.targetDir = dir.path
         item.sourceFiles = files
         item.action = action
+        item.cachedURLs = cached
         register(item)
+        PhoneFileCache.shared.setActive(dir.path, true)
+
+        guard let session, !missing.isEmpty else {
+            item.totalBytes = files.reduce(0) { $0 + $1.size }
+            item.status = .running
+            completeDownload(item, downloaded: [])
+            return item
+        }
 
         let destination = dir.path
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak item] in
@@ -246,15 +322,11 @@ final class TransferCenter: ObservableObject {
             }
             if item.isCancelRequested {
                 DispatchQueue.main.async {
-                    if item.status != .cancelled {
-                        item.status = .cancelled
-                        action.fail(FileBrowserError(L("Cancelled")))
-                        self.persistHistory()
-                    }
+                    if item.status != .cancelled { self.endDownload(item, .cancelled) }
                 }
                 return
             }
-            let payload: [[String: Any]] = files.map { ["path": $0.path, "isDir": $0.isDir, "size": $0.size] }
+            let payload: [[String: Any]] = missing.map { ["path": $0.path, "isDir": $0.isDir, "size": $0.size] }
             let json = (try? JSONSerialization.data(withJSONObject: payload))
                 .map { String(decoding: $0, as: UTF8.self) } ?? "[]"
             let handle = session.start_download(RustString(json), RustString(destination))
@@ -262,7 +334,6 @@ final class TransferCenter: ObservableObject {
                 item.handle = handle
                 item.totalBytes = known ? total : 0
                 item.progressIfNeeded(total: total)
-                item.action?.progress?.totalUnitCount = Int64(max(total, 1))
                 if item.isCancelRequested {
                     handle.cancel()
                 } else if item.status == .waiting {
@@ -270,6 +341,7 @@ final class TransferCenter: ObservableObject {
                 }
             }
         }
+        return item
     }
 
     func cancel(_ item: TransferItem) {
@@ -318,6 +390,12 @@ final class TransferCenter: ObservableObject {
     func retry(_ item: TransferItem) {
         switch item.kind {
         case .download where !item.sourceFiles.isEmpty:
+            if case .cache(let fetch) = item.action {
+                // Whoever wanted it is gone by now; asking again means "open it".
+                dismiss(item)
+                openFromPhone(fetch.file)
+                return
+            }
             startDownload(item.sourceFiles, into: URL(fileURLWithPath: item.targetDir), action: .save, origin: item.origin)
         case .upload where !item.sourceURLs.isEmpty:
             _ = enqueueUpload(item.sourceURLs, phoneDir: item.phoneDir, origin: item.origin)
@@ -360,23 +438,14 @@ final class TransferCenter: ObservableObject {
                   let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             let bytes = (status["bytes"] as? NSNumber)?.uint64Value ?? item.bytes
             item.bytes = bytes
-            item.action?.progress?.completedUnitCount = Int64(bytes)
             switch status["state"] as? String {
             case "done":
-                let paths = (status["paths"] as? [String] ?? [])
-                item.localPaths = paths
-                if item.totalBytes == 0 { item.totalBytes = bytes }
-                item.status = .done
-                finishDownload(item)
+                item.handle = nil
+                completeDownload(item, downloaded: status["paths"] as? [String] ?? [])
             case "failed":
-                item.status = .failed
-                item.error = status["error"] as? String ?? L("Download failed")
-                item.action?.fail(FileBrowserError(item.error))
-                persistHistory()
+                endDownload(item, .failed, error: status["error"] as? String ?? L("Download failed"))
             case "cancelled":
-                item.status = .cancelled
-                item.action?.fail(FileBrowserError(L("Cancelled")))
-                persistHistory()
+                endDownload(item, .cancelled)
             default:
                 break
             }
@@ -384,22 +453,98 @@ final class TransferCenter: ObservableObject {
         if dirty { objectWillChange.send() }
     }
 
-    private func finishDownload(_ item: TransferItem) {
+    /// The phone's part is on disk: add the copies the cache already had, or move
+    /// the file into the cache, off the main thread (another volume means a real copy).
+    private func completeDownload(_ item: TransferItem, downloaded: [String]) {
+        let dir = URL(fileURLWithPath: item.targetDir)
+        let cached = item.cachedURLs
+        var fetch: CacheFetch?
+        if case .cache(let f) = item.action { fetch = f }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var paths = downloaded
+            var copies: [URL] = []
+            var failure: String?
+            do {
+                if let fetch {
+                    guard let first = downloaded.first else { throw FileBrowserError(L("Download failed")) }
+                    paths = [try PhoneFileCache.shared.store(URL(fileURLWithPath: first),
+                                                             for: fetch.file, device: fetch.device).path]
+                }
+                for url in cached {
+                    if item.isCancelRequested { break }
+                    copies.append(try PhoneFileCache.copy(url, into: dir))
+                }
+                paths += copies.map(\.path)
+            } catch {
+                failure = error.localizedDescription
+            }
+            let cancelled = item.isCancelRequested
+            if cancelled || failure != nil {
+                copies.forEach { try? FileManager.default.removeItem(at: $0) }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if cancelled {
+                    self.endDownload(item, .cancelled)
+                } else if let failure {
+                    self.endDownload(item, .failed, error: failure)
+                } else {
+                    item.localPaths = paths
+                    if item.totalBytes == 0 { item.totalBytes = item.bytes }
+                    item.bytes = item.totalBytes
+                    self.endDownload(item, .done)
+                }
+            }
+        }
+    }
+
+    /// Every download ends here, once.
+    private func endDownload(_ item: TransferItem, _ status: TransferStatus, error: String = "") {
+        PhoneFileCache.shared.setActive(item.targetDir, false)
+        item.handle = nil
+        item.error = error
+        item.status = status
+        if case .cache = item.action {
+            try? FileManager.default.removeItem(atPath: item.targetDir)
+            item.targetDir = ""
+            // Previews aren't transfers the user needs a record of, unless one failed.
+            if status != .failed { dismiss(item) }
+        }
+        switch status {
+        case .done: finishDownload(item)
+        case .cancelled: item.action?.fail(CancellationError())
+        default: item.action?.fail(FileBrowserError(error))
+        }
         persistHistory()
+    }
+
+    /// Open a phone file in its default app, by way of the cache.
+    func openFromPhone(_ file: PhoneFile, failed: @escaping (Error) -> Void = { _ in }) {
+        fetchToCache(file, pinned: true) { result in
+            switch result {
+            case .success(let url):
+                // No app for this type: at least show where it is.
+                if !NSWorkspace.shared.open(url) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            case .failure(let error):
+                failed(error)
+            }
+        }
+    }
+
+    private func finishDownload(_ item: TransferItem) {
         guard let action = item.action else { return }
         switch action {
         case .save:
             let urls = item.localURLs
             if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
-        case .open:
-            let urls = item.localURLs
-            if let first = urls.first { NSWorkspace.shared.open(first) }
+        case .cache(let fetch):
+            if let url = item.localURLs.first { fetch.finish(.success(url)) }
         case .pasteboard:
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.writeObjects(item.localURLs as [NSURL])
-        case .drag(_, let completion):
-            completion(item.localURLs.first, nil)
+        case .drag(let completion):
+            completion(.success(item.localURLs))
         }
     }
 

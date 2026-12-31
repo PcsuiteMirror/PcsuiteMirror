@@ -445,7 +445,6 @@
 "Currently connected to %@" = "当前已连接 %@";
 "Custom" = "自定义";
 "Disconnect current phone?" = "断开当前手机连接？";
-"Download and Open" = "下载并打开";
 "Download failed" = "下载失败";
 "Download to Folder…" = "下载到文件夹…";
 "Download to a chosen folder…" = "下载到指定文件夹…";
@@ -610,3 +609,20 @@
 "Using per-phone seeds." = "当前使用各手机对应的 seed。";
 "Wi-Fi Verification" = "Wi-Fi 验证方式";
 "Works locally without a vivo account." = "完全在本地网络工作，无需 vivo 账号。";
+
+/* File cache and Quick Look */
+"Quick Look" = "快速查看";
+"Couldn't download “%@”: %@" = "无法下载“%@”：%@";
+"File Cache" = "文件缓存";
+"Space used" = "占用空间";
+"Clear Cache" = "清除缓存";
+"Files %@, thumbnails %@" = "文件 %@，缩略图 %@";
+"Remove files not used for" = "自动清除多久未使用的文件";
+"Never remove" = "从不清除";
+"1 day" = "1 天";
+"%lld days" = "%lld 天";
+"Phone files you preview or open are kept here, and downloads reuse them." = "预览或打开过的手机文件会保存在这里，下载时直接使用。";
+"Paste" = "粘贴";
+"List" = "列表";
+"Grid" = "网格";
+"Sort By" = "排序方式";

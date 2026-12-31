@@ -419,7 +419,6 @@
 "Currently connected to %@" = "Currently connected to %@";
 "Custom" = "Custom";
 "Disconnect current phone?" = "Disconnect current phone?";
-"Download and Open" = "Download and Open";
 "Download failed" = "Download failed";
 "Download to Folder…" = "Download to Folder…";
 "Download to a chosen folder…" = "Download to a chosen folder…";
@@ -594,3 +593,20 @@
 "Recommended for a new device — needs only the openID. Turn off to use the per-phone seed below (connectType=2)." = "Recommended for a new device — needs only the openID. Turn off to use the per-phone seed below (connectType=2).";
 "openID is per vivo-account (same for every phone on it), required for Wi-Fi connect AND clipboard (incl. USB — shared clipboard is account-scoped). Clipboard PC id must match the id the phone registered for this Mac at pairing, or phone→Mac clipboard won't sync. Mac/name aren't validated." = "openID is per vivo-account (same for every phone on it), required for Wi-Fi connect AND clipboard (incl. USB — shared clipboard is account-scoped). Clipboard PC id must match the id the phone registered for this Mac at pairing, or phone→Mac clipboard won't sync. Mac/name aren't validated.";
 "seed UUID" = "seed UUID";
+
+/* File cache and Quick Look */
+"Quick Look" = "Quick Look";
+"Couldn't download “%@”: %@" = "Couldn't download “%@”: %@";
+"File Cache" = "File Cache";
+"Space used" = "Space used";
+"Clear Cache" = "Clear Cache";
+"Files %@, thumbnails %@" = "Files %@, thumbnails %@";
+"Remove files not used for" = "Remove files not used for";
+"Never remove" = "Never remove";
+"1 day" = "1 day";
+"%lld days" = "%lld days";
+"Phone files you preview or open are kept here, and downloads reuse them." = "Phone files you preview or open are kept here, and downloads reuse them.";
+"Paste" = "Paste";
+"List" = "List";
+"Grid" = "Grid";
+"Sort By" = "Sort By";
