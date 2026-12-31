@@ -309,7 +309,7 @@ final class FileBrowserViewController: NSViewController {
             .sink { [weak self] in self?.appChanged() }
             .store(in: &subscriptions)
         model.thumbnails.$images
-            .throttle(for: .milliseconds(100), scheduler: DispatchQueue.main, latest: true)
+            .throttle(for: .milliseconds(30), scheduler: DispatchQueue.main, latest: true)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateVisibleThumbnails() }
             .store(in: &subscriptions)

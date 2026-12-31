@@ -403,6 +403,9 @@ struct FileBrowserError: LocalizedError {
 
 // MARK: - Thumbnails
 
+/// Thumbnails, from disk if cached, else from the phone. The phone answers a batch
+/// only as a whole, so batches are small and several run at once: pictures appear a
+/// few at a time. What was asked for last (what is on screen now) goes first.
 final class ThumbnailStore: ObservableObject {
     @Published private(set) var images: [String: NSImage] = [:]
 
@@ -410,8 +413,14 @@ final class ThumbnailStore: ObservableObject {
     private var pending: [PhoneFile] = []
     private var requested: Set<String> = []
     private var flushScheduled = false
-    private let queue = DispatchQueue(label: "com.pcsuite.thumbnails")
-    private static let batchSize = 40
+    /// Not cached on disk, still to fetch; one array per screenful. Main thread.
+    private var waves: [[PhoneFile]] = []
+    private var running = 0
+    private let diskQueue = DispatchQueue(label: "com.pcsuite.thumbnails", qos: .userInitiated)
+    /// Measured on an iQOO 15 over Wi-Fi, 36 photos: 2×6 shows the first at 0.1 s and
+    /// all by 0.45 s; 6×4 takes as long overall but arrives in lumps; 36×1 takes 1 s.
+    private static let batchSize = 2
+    private static let maxRunning = 6
 
     private static var cacheDir: URL { PhoneFileCache.thumbnailsDir }
 
@@ -425,70 +434,87 @@ final class ThumbnailStore: ObservableObject {
         pending.append(file)
         guard !flushScheduled else { return }
         flushScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.flush() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.flush() }
+    }
+
+    private static func localFile(_ f: PhoneFile) -> URL {
+        let digest = SHA256.hash(data: Data("\(f.path)|\(f.size)|\(f.date)".utf8))
+        return cacheDir.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined() + ".jpg")
     }
 
     private func flush() {
         flushScheduled = false
         let batch = pending
         pending.removeAll()
-        let s = session()
-        queue.async { [weak self] in self?.load(batch, session: s) }
+        diskQueue.async { [weak self] in
+            var found: [String: NSImage] = [:]
+            var missing: [PhoneFile] = []
+            for f in batch {
+                let file = Self.localFile(f)
+                if let img = NSImage(contentsOf: file) {
+                    found[f.path] = img
+                } else if !FileManager.default.fileExists(atPath: file.appendingPathExtension("none").path) {
+                    missing.append(f)
+                }
+            }
+            self?.publish(found)
+            guard !missing.isEmpty else { return }
+            DispatchQueue.main.async {
+                self?.waves.append(missing)
+                self?.pump()
+            }
+        }
     }
 
-    private static func key(_ f: PhoneFile) -> String {
-        let digest = SHA256.hash(data: Data("\(f.path)|\(f.size)|\(f.date)".utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+    private func pump() {
+        while running < Self.maxRunning, let wave = waves.popLast() {
+            guard let s = session() else {
+                // Not connected: let them be asked for again later.
+                (waves + [wave]).joined().forEach { requested.remove($0.path) }
+                waves.removeAll()
+                return
+            }
+            let chunk = Array(wave.prefix(Self.batchSize))
+            if wave.count > chunk.count { waves.append(Array(wave.dropFirst(chunk.count))) }
+            running += 1
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let ok = self?.fetch(chunk, session: s) ?? false
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.running -= 1
+                    if !ok { chunk.forEach { self.requested.remove($0.path) } }
+                    self.pump()
+                }
+            }
+        }
     }
 
-    private func load(_ batch: [PhoneFile], session: PcSession?) {
+    private func fetch(_ chunk: [PhoneFile], session: PcSession) -> Bool {
         let fm = FileManager.default
-        var found: [String: NSImage] = [:]
-        var missing: [PhoneFile] = []
-        for f in batch {
-            let file = Self.cacheDir.appendingPathComponent(Self.key(f) + ".jpg")
-            if let img = NSImage(contentsOf: file) {
-                found[f.path] = img
-            } else if !fm.fileExists(atPath: file.appendingPathExtension("none").path) {
-                missing.append(f)
-            }
-        }
-        publish(found)
-        guard !missing.isEmpty, let s = session else {
-            DispatchQueue.main.async { [weak self] in
-                missing.forEach { self?.requested.remove($0.path) }
-            }
-            return
-        }
         try? fm.createDirectory(at: Self.cacheDir, withIntermediateDirectories: true)
-        for start in stride(from: 0, to: missing.count, by: Self.batchSize) {
-            let chunk = Array(missing[start..<min(start + Self.batchSize, missing.count)])
-            let paths = RustVec<RustString>()
-            let outs = RustVec<RustString>()
-            let files = chunk.map { Self.cacheDir.appendingPathComponent(Self.key($0) + ".jpg") }
-            for (f, out) in zip(chunk, files) {
-                paths.push(value: RustString(f.path))
-                outs.push(value: RustString(out.path))
-            }
-            do {
-                _ = try s.fetch_thumbnails(paths, outs)
-            } catch {
-                log("thumbnails: \(ffiMessage(error))")
-                DispatchQueue.main.async { [weak self] in
-                    chunk.forEach { self?.requested.remove($0.path) }
-                }
-                continue
-            }
-            var got: [String: NSImage] = [:]
-            for (f, out) in zip(chunk, files) {
-                if let img = NSImage(contentsOf: out) {
-                    got[f.path] = img
-                } else {
-                    fm.createFile(atPath: out.appendingPathExtension("none").path, contents: nil)
-                }
-            }
-            publish(got)
+        let paths = RustVec<RustString>()
+        let outs = RustVec<RustString>()
+        let files = chunk.map(Self.localFile)
+        for (f, out) in zip(chunk, files) {
+            paths.push(value: RustString(f.path))
+            outs.push(value: RustString(out.path))
         }
+        do {
+            _ = try session.fetch_thumbnails(paths, outs)
+        } catch {
+            log("thumbnails: \(ffiMessage(error))")
+            return false
+        }
+        var got: [String: NSImage] = [:]
+        for (f, out) in zip(chunk, files) {
+            if let img = NSImage(contentsOf: out) {
+                got[f.path] = img
+            } else {
+                fm.createFile(atPath: out.appendingPathExtension("none").path, contents: nil)
+            }
+        }
+        publish(got)
+        return true
     }
 
     private func publish(_ imgs: [String: NSImage]) {
